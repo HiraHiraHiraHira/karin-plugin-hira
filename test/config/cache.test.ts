@@ -70,10 +70,16 @@ describe('readConfig 缓存', () => {
     expect(Config.app.helpCommand).toBe('BBBB')
   })
 
-  it('文件不存在时回退到默认配置', async () => {
+  it('文件不存在时回退到默认配置且改不坏默认值', async () => {
     const { Config } = await import('@/config')
     fs.rmSync(path.join(configDir, 'translate.yaml'), { force: true })
 
+    const fallback = Config.translate
+    expect(fallback.enabled).toBe(true)
+    expect(fallback.timeoutSeconds).toBe(15)
+
+    fallback.enabled = false
+    fallback.timeoutSeconds = 99
     expect(Config.translate.enabled).toBe(true)
     expect(Config.translate.timeoutSeconds).toBe(15)
   })

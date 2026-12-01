@@ -27,7 +27,7 @@
     "build": "pnpm build:web && tsdown",
     "build:web": "vite build --config web/vite.config.ts",
     "dev": "node --import tsx src/index.ts",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "verify:ci": "pnpm typecheck && pnpm test && pnpm build && pnpm pack --dry-run"
@@ -35,8 +35,6 @@
   "dependencies": {
     "axios": "^1.17.0",
     "node-karin": "^1.16.1",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
     "silk-wasm": "^3.7.1",
     "yaml": "^2.8.1"
   },
@@ -49,8 +47,9 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.2",
     "ahooks": "^3.9.7",
-    "gsap": "^3.15.0",
     "lucide-react": "^1.17.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "tsdown": "^0.12.9",
     "tsx": "^4.20.3",
     "typescript": "^5.8.3",

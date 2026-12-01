@@ -1,17 +1,10 @@
 import karin from 'node-karin'
-import type { Message } from 'node-karin'
 
-import { isHiraAppEnabled } from '@/apps/runtime'
 import { replyText } from '@/services/message'
 import { cardStatusSnapshot } from '@/services/musicCard'
+import { isAdminOrMaster, isHiraAppEnabled } from '@/shared/appRuntime'
 
 export const musicCardStatusReg = /^#?(?:(?:hira|hi)\s*)?点歌卡片状态$/i
-
-const isAdminOrMaster = (e: Message) => {
-  const ctx = e as Message & { isMaster?: boolean, sender?: { role?: string } }
-  const role = ctx.sender?.role
-  return Boolean(ctx.isMaster) || role === 'admin' || role === 'owner'
-}
 
 const timeText = (at: number) => new Date(at).toTimeString().slice(0, 8)
 

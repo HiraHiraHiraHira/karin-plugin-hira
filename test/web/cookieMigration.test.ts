@@ -1,129 +1,40 @@
 import { describe, expect, it } from 'vitest'
 
+import { defaultConfig } from '@/config/defaults'
 import {
   exportCookieMigrationPayload,
-  importCookieMigrationPayload
+  importCookieMigrationPayload,
+  resolveExportCookies,
+  SENSITIVE_COOKIE_MASK
 } from '../../web/src/components/common/config-panel/cookieMigration'
 import type { ConfigType } from '../../web/src/types/config'
 
-const baseConfig = (): ConfigType => ({
-  app: {
-    enabled: true,
-    helpCommand: '#Hira帮助',
-    replyPrefix: 'Hira',
-    statusCommand: '#Hira状态',
-    updateNotify: {
-      enabled: true,
-      notifyMasters: true,
-      groupIds: '',
-      intervalHours: 6
-    }
-  },
-  music: {
-    enabled: true,
-    defaultSource: 'qq',
-    listModeDefault: false,
-    pageSize: 10,
-    sessionTtlSeconds: 180,
-    voiceEnabled: true,
-    highQuality: false,
-    cookies: {
-      netease: 'MUSIC_163',
-      qq: '',
-      kuwo: '  ',
-      kugou: '',
-      bilibili: 'MUSIC_BILI'
-    },
-    api: {
-      neteaseBaseUrl: 'http://music.163.com/api',
-      qqTempApi: 'https://example.test'
-    }
-  },
-  resolver: {
-    enabled: true,
-    kkkCompat: true,
-    commentsEnabled: true,
-    maxVideoDurationSeconds: 480,
-    platforms: {
-      bilibili: true,
-      douyin: true,
-      kuaishou: true,
-      weibo: true,
-      tieba: true,
-      xiaoheihe: true,
-      xiaohongshu: true,
-      general: true
-    },
-    sending: {
-      contentForwardEnabled: true,
-      videoFailureFallbackEnabled: true
-    },
-    media: {
-      dedupeImages: true,
-      filterLowQualityImages: true,
-      inlinePreviewCover: true
-    },
-    diagnostics: {
-      stageLogsEnabled: true,
-      verboseLogsEnabled: true
-    },
-    bilibili: {
-      maxVideoDurationSeconds: 480,
-      quality: 64,
-      codec: 'auto'
-    },
-    douyin: {
-      maxVideoDurationSeconds: 480,
-      quality: '1080p'
-    },
-    proxy: '',
-    cookies: {
-      weibo: 'WEIBO',
-      xiaoheihe: '',
-      douyin: '',
-      xiaohongshu: 'XHS',
-      bilibili: ''
-    },
-    generalApis: []
-  },
-  runtime: {
-    tempRoot: '',
-    cleanupEnabled: true,
-    cleanupMaxAgeMinutes: 120,
-    ffmpegPath: 'ffmpeg',
-    downloadTimeoutSeconds: 60,
-    maxVideoFileSizeBytes: 200 * 1024 * 1024,
-    maxAudioFileSizeBytes: 100 * 1024 * 1024,
-    maxPreviewCoverBytes: 10 * 1024 * 1024,
-    maxTempBytes: 2 * 1024 * 1024 * 1024
-  },
-  light: {
-    enabled: true,
-    catApis: [],
-    buyerShowApis: [],
-    tiredApis: [],
-    medicineApi: '',
-    softwareApi: ''
-  },
-  translate: {
-    enabled: true,
-    deeplxApi: '',
-    tencentApi: '',
-    timeoutSeconds: 15
-  },
-  ai: {
-    summaryEnabled: false,
-    apiBaseUrl: 'https://api.openai.com/v1',
-    apiKey: '',
-    model: 'gpt-4.1-mini',
-    maxInputChars: 12000,
-    autoSummaryDomains: []
+const baseConfig = (): ConfigType => {
+  const cloned = structuredClone(defaultConfig)
+  cloned.music.cookies = {
+    netease: 'MUSIC_163',
+    qq: '',
+    kuwo: '  ',
+    kugou: '',
+    bilibili: 'MUSIC_BILI'
   }
-})
+  cloned.resolver.cookies = {
+    weibo: 'WEIBO',
+    xiaoheihe: '',
+    douyin: '',
+    xiaohongshu: 'XHS',
+    bilibili: ''
+  }
+  return cloned
+}
 
 describe('cookie migration helpers', () => {
-  it('exports only non-empty music and resolver cookies', () => {
-    const raw = exportCookieMigrationPayload(baseConfig(), new Date('2026-06-22T00:00:00.000Z'))
+  it('exports only non-empty, unmasked music and resolver cookies', () => {
+    const config = baseConfig()
+    config.music.cookies.qq = SENSITIVE_COOKIE_MASK
+    config.resolver.cookies.douyin = SENSITIVE_COOKIE_MASK
+
+    const raw = exportCookieMigrationPayload(config, new Date('2026-06-22T00:00:00.000Z'))
     const payload = JSON.parse(raw)
 
     expect(payload).toEqual({
@@ -143,7 +54,38 @@ describe('cookie migration helpers', () => {
     })
   })
 
-  it('imports only known non-empty cookies without touching other settings', () => {
+  it('resolves masked form cookies from backend export while preserving unsaved edits and clears', () => {
+    const config = baseConfig()
+    config.music.cookies.netease = SENSITIVE_COOKIE_MASK
+    config.music.cookies.qq = 'NEW_UNSAVED_QQ'
+    config.music.cookies.bilibili = ''
+    config.resolver.cookies.weibo = SENSITIVE_COOKIE_MASK
+
+    const resolved = resolveExportCookies(config, {
+      music: {
+        netease: 'REAL_NETEASE',
+        qq: 'OLD_QQ',
+        kuwo: '',
+        kugou: '',
+        bilibili: 'OLD_BILI'
+      },
+      resolver: {
+        weibo: 'REAL_WEIBO',
+        xiaoheihe: '',
+        douyin: '',
+        xiaohongshu: 'REAL_XHS',
+        bilibili: ''
+      }
+    })
+
+    expect(resolved.music.netease).toBe('REAL_NETEASE')
+    expect(resolved.music.qq).toBe('NEW_UNSAVED_QQ')
+    expect(resolved.music.bilibili).toBe('')
+    expect(resolved.resolver.weibo).toBe('REAL_WEIBO')
+    expect(resolved.resolver.xiaohongshu).toBe('XHS')
+  })
+
+  it('imports only known non-empty unmasked cookies without touching other settings', () => {
     const config = baseConfig()
     const raw = JSON.stringify({
       version: 1,
@@ -151,6 +93,7 @@ describe('cookie migration helpers', () => {
       cookies: {
         music: {
           qq: ' QQ_COOKIE ',
+          netease: SENSITIVE_COOKIE_MASK,
           unknown: 'ignored'
         },
         resolver: {
@@ -173,7 +116,7 @@ describe('cookie migration helpers', () => {
     expect(config.music.cookies.qq).toBe('')
   })
 
-  it('rejects invalid or empty migration payloads', () => {
+  it('rejects invalid, empty, or mask-only migration payloads', () => {
     expect(importCookieMigrationPayload(baseConfig(), 'not json')).toEqual({
       ok: false,
       message: '迁移内容不是有效的 Hira Cookie JSON。'
@@ -181,7 +124,9 @@ describe('cookie migration helpers', () => {
     expect(importCookieMigrationPayload(baseConfig(), JSON.stringify({
       version: 1,
       plugin: 'karin-plugin-hira',
-      cookies: {}
+      cookies: {
+        music: { netease: SENSITIVE_COOKIE_MASK }
+      }
     }))).toEqual({
       ok: false,
       message: '迁移内容里没有可导入的 Cookie。'

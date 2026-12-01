@@ -64,7 +64,7 @@ card:
     enabled: true
   music:
     enabled: true
-  # 熔断只作用于 ark（platform / music 是哑通道，插件收不到失败信号，不参与）
+  # 熔断作用于 oidb 与 ark（platform / music 是哑通道，插件收不到失败信号，不参与）
   breaker:
     failThreshold: 3
     cooldownSeconds: 600

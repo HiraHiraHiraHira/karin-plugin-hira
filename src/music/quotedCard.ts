@@ -1,3 +1,7 @@
+import { findQuotedMessageId, readMessageElements } from '@/shared/quotedMessage'
+
+export { findQuotedMessageId, readMessageElements }
+
 /** 引用消息里的音乐分享卡片(QQ/网易云 json 卡片). */
 export type QuotedMusicCard = {
   title: string
@@ -6,36 +10,9 @@ export type QuotedMusicCard = {
   jumpUrl?: string
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined => {
-  return value && typeof value === 'object' ? value as Record<string, unknown> : undefined
-}
-
-/**
- * 从消息元素里取引用段的 messageId: 引用段只带 id, 正文要再用 getMsg 取一次.
- * 与 apps/translate 的读取方式一致.
- */
-export const findQuotedMessageId = (elements: unknown): string | undefined => {
-  if (!Array.isArray(elements)) return undefined
-  for (const el of elements) {
-    if (!el || typeof el !== 'object') continue
-    const record = el as Record<string, unknown>
-    if (record.type === 'reply' && typeof record.messageId === 'string' && record.messageId) {
-      return record.messageId
-    }
-  }
-  return undefined
-}
-
-/** getMsg 的正文在 elements; 旧适配器只给 message. */
-export const readMessageElements = (message: unknown): unknown[] | undefined => {
-  const record = asRecord(message)
-  if (!record) return undefined
-  for (const key of ['elements', 'message']) {
-    const value = record[key]
-    if (Array.isArray(value)) return value
-  }
-  return undefined
-}
+const asRecord = (value: unknown): Record<string, unknown> | undefined => (
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+)
 
 /**
  * 解析 json 段的音乐卡片. 云崽只看 `view === 'music'` 的 `meta.music`.

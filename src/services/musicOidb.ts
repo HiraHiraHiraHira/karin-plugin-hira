@@ -148,7 +148,14 @@ const readOidbRetcode = (bytes: Buffer): number | undefined => {
   return undefined
 }
 
-type SendPacketResult = { result?: string, data?: string, retcode?: number }
+type SendPacketResult = {
+  result?: unknown
+  data?: unknown
+  retcode?: number
+  status?: string
+  message?: string
+  wording?: string
+}
 
 const sendPacket = async (e: Message, cmd: string, data: Buffer) => {
   const bot = e.bot as unknown as {
@@ -157,17 +164,28 @@ const sendPacket = async (e: Message, cmd: string, data: Buffer) => {
   if (typeof bot.sendApi !== 'function') throw new Error('当前协议端不支持 send_packet')
 
   const response = await bot.sendApi('send_packet', { cmd, data: data.toString('hex'), rsp: true })
-  const payload = (typeof response === 'string' ? response : (response as SendPacketResult | undefined)?.result
-    ?? (response as SendPacketResult | undefined)?.data) as string | undefined
-
-  if (!payload) return
-  let bytes: Buffer
-  try {
-    bytes = Buffer.from(payload, 'hex')
-  } catch {
-    return
+  const record = response && typeof response === 'object' ? response as SendPacketResult : undefined
+  if (record?.status === 'failed' || (typeof record?.retcode === 'number' && record.retcode !== 0)) {
+    const detail = record.wording || record.message || record.status || 'failed'
+    throw new Error(`send_packet 失败（retcode=${record.retcode ?? 'unknown'}，${detail}）`)
   }
-  if (bytes.length === 0) return
+
+  const nested = record?.data && typeof record.data === 'object' && !Array.isArray(record.data)
+    ? record.data as { result?: unknown, data?: unknown }
+    : undefined
+  const payload = typeof response === 'string'
+    ? response
+    : (record?.result ?? (typeof record?.data === 'string' ? record.data : (nested?.result ?? nested?.data)))
+
+  if (payload === undefined || payload === null || payload === '') return
+  if (typeof payload !== 'string') throw new Error('OIDB 响应格式异常')
+  const trimmed = payload.trim()
+  if (!trimmed) return
+  if (!/^[0-9a-fA-F]+$/.test(trimmed) || trimmed.length % 2 !== 0) {
+    throw new Error(`OIDB 响应不是合法十六进制：${trimmed.slice(0, 60)}`)
+  }
+
+  const bytes = Buffer.from(trimmed, 'hex')
   const retcode = readOidbRetcode(bytes)
   if (retcode !== undefined && retcode !== 0) throw new Error(`OIDB 返回 retcode=${retcode}`)
 }

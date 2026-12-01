@@ -1,5 +1,5 @@
 import type { CustomNodeElement, Message } from 'node-karin'
-import { segment } from 'node-karin'
+import { logger, segment } from 'node-karin'
 
 import { Config } from '@/config'
 import { dedupeImageUrls, imageQuality, isUsableImageUrl } from '@/resolvers/media'
@@ -58,7 +58,8 @@ export const replyImage = async (e: Message, url: string, title?: string) => {
 
   try {
     await sendWithMediaRetry(payload => e.reply(payload as ReplyPayload), elements)
-  } catch {
+  } catch (error) {
+    logger.warn(`[karin-plugin-hira] 发送图片失败，已退回链接文本: ${error instanceof Error ? error.message : String(error)}`)
     await replyText(e, `${title ? `${title}\n` : ''}${url}`)
   }
 }
@@ -75,8 +76,6 @@ export { bustImageUrls, withCacheBuster } from '@/services/mediaRetry'
 const isFailure = (result: ResolverResult): result is ResolverFailure => 'ok' in result && result.ok === false
 
 const resolverCommentsEnabled = (resolverConfig = Config.resolver) => resolverConfig.commentsEnabled !== false
-
-const canSendForward = canSendResolverForward
 
 const resolvedPostText = (post: ResolvedPost) => {
   const title = post.title ? `，${post.title}` : ''
@@ -122,7 +121,8 @@ const directResolvedPost = async (e: Message, post: ResolvedPost, text: string, 
   ]
   try {
     await sendWithMediaRetry(payload => e.reply(payload as ReplyPayload), elements)
-  } catch {
+  } catch (error) {
+    logger.warn(`[karin-plugin-hira] 直发解析图文失败，已退回纯文本: ${error instanceof Error ? error.message : String(error)}`)
     await replyPlainText(e, [text, ...imageUrls].join('\n'))
   }
 }
@@ -145,26 +145,15 @@ const cardResolvedPost = async (e: Message, post: ResolvedPost, text: string, re
   }
 }
 
-const richResolverPreviewCopy = (post: ResolvedPost) => {
-  if (post.platform === 'bilibili') return '已识别B站视频，简介和视频将随后发送。'
-  if (post.platform === 'kuaishou') return '已识别快手作品，完整内容将随后发送。'
-  if (post.platform === 'xiaoheihe') return '已识别小黑盒分享，完整内容将随后发送。'
-  if (post.platform === 'xiaohongshu') return '已识别小红书笔记，完整图文将随后发送。'
-  if (post.platform === 'weibo') return '已识别微博分享，正文和评论将随后发送。'
-  if (post.platform === 'tieba') return '已识别贴吧帖子，正文和回复将随后发送。'
-  if (post.platform === 'general') return '已识别通用解析结果，内容将随后发送。'
-  return `已识别${post.displayName}分享，完整内容将随后发送。`
-}
-
 const resolverPreviewCardPost = async (e: Message, post: ResolvedPost, text: string, resolverConfig: typeof Config.resolver) => {
   try {
     const renderPost = resolverConfig.media.inlinePreviewCover === false ? post : await inlinePreviewCover(post)
     const images = await renderCardImage({
       name: `resolver-${post.platform}-preview`,
-      html: buildResolverPreviewCardHtml(renderPost, richResolverPreviewCopy(renderPost), {
+      html: buildResolverPreviewCardHtml(renderPost, undefined, {
         commentsEnabled: resolverCommentsEnabled(resolverConfig)
       }),
-      width: 920
+      width: 840
     })
     await sendWithMediaRetry(payload => e.reply(payload as ReplyPayload), images)
   } catch (error) {
@@ -207,25 +196,35 @@ const hasRichResolverExtras = (post: ResolvedPost, resolverConfig: typeof Config
 
 const replyRichResolverPost = async (e: Message, post: ResolvedPost, text: string, resolverConfig: typeof Config.resolver) => {
   await resolverPreviewCardPost(e, post, text, resolverConfig)
-  if (!canSendForward(e)) {
+  if (!canSendResolverForward(e)) {
     await directResolvedPost(e, post, text, resolverConfig)
     return
   }
 
-  try {
-    const copy = resolverForwardCopy(post)
-    const contentBlocks = post.extras?.contentBlocks || []
-    if (resolverConfig.sending.contentForwardEnabled !== false && contentBlocks.length > 0) {
-      await sendForwardBatched(e, post, buildResolverContentNodes(e, post, contentBlocks, resolverImageDedupeOptions(resolverConfig)), copy.contentPrompt, '查看完整图文')
-    }
+  const copy = resolverForwardCopy(post)
+  const contentBlocks = post.extras?.contentBlocks || []
+  let contentSent = false
 
-    const commentBlocks = resolverCommentsEnabled(resolverConfig) ? post.extras?.commentBlocks || [] : []
-    if (commentBlocks.length > 0) {
+  if (resolverConfig.sending.contentForwardEnabled !== false && contentBlocks.length > 0) {
+    try {
+      await sendForwardBatched(e, post, buildResolverContentNodes(e, post, contentBlocks, resolverImageDedupeOptions(resolverConfig)), copy.contentPrompt, '查看完整图文')
+      contentSent = true
+    } catch (error) {
+      logger.warn(`[karin-plugin-hira] 发送解析正文合并转发失败，已退回直发: ${error instanceof Error ? error.message : String(error)}`)
+      await directResolvedPost(e, post, text, resolverConfig)
+      return
+    }
+  }
+
+  const commentBlocks = resolverCommentsEnabled(resolverConfig) ? post.extras?.commentBlocks || [] : []
+  if (commentBlocks.length > 0) {
+    try {
       const identity = resolveEventForwardIdentity(e, post.displayName)
       await sendForwardBatched(e, post, buildResolverCommentNodes(commentBlocks, identity), copy.commentPrompt, `查看${commentBlocks.length}条${copy.commentUnit}`)
+    } catch (error) {
+      logger.warn(`[karin-plugin-hira] 发送解析评论合并转发失败: ${error instanceof Error ? error.message : String(error)}`)
+      if (!contentSent) await directResolvedPost(e, post, text, resolverConfig)
     }
-  } catch {
-    await directResolvedPost(e, post, text, resolverConfig)
   }
 }
 
@@ -252,7 +251,7 @@ export const replyResolvedPost = async (e: Message, result: ResolverResult) => {
   }
 
   const resolverConfig = Config.resolver
-  const post = result as ResolvedPost
+  const post = result
   const text = resolvedPostText(post)
   if (hasRichResolverExtras(post, resolverConfig)) {
     await replyRichResolverPost(e, post, text, resolverConfig)
@@ -262,10 +261,11 @@ export const replyResolvedPost = async (e: Message, result: ResolverResult) => {
 
   const shouldForward = post.images.length > 1 || (post.description?.length || 0) > resolverLongTextLength
 
-  if (shouldForward && canSendForward(e)) {
+  if (shouldForward && canSendResolverForward(e)) {
     try {
       await replyResolvedPostForward(e, post, text, resolverConfig)
-    } catch {
+    } catch (error) {
+      logger.warn(`[karin-plugin-hira] 发送解析合并转发失败，已退回直发: ${error instanceof Error ? error.message : String(error)}`)
       await directResolvedPost(e, post, text, resolverConfig)
     }
   } else {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldSkipForKkkCompat } from '@/resolvers/kkkCompat'
+import { shouldSkipForKkkCompat } from '@/resolvers/matcher'
 
 describe('shouldSkipForKkkCompat', () => {
   it('skips domains already handled by KKK', () => {

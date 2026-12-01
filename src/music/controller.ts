@@ -1,21 +1,33 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import karin, { common, segment, type CustomNodeElement, type Message } from 'node-karin'
+import karin, { common, logger, segment, type CustomNodeElement, type Message } from 'node-karin'
 
-import { isGroupModuleEnabled, isHiraAppEnabled } from '@/apps/runtime'
 import { Config } from '@/config'
-import { parseMusicCommand } from '@/music/commandParser'
+import { isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
+import { parseMusicCommand, shouldDeferSelection } from '@/music/commandParser'
 import { BilibiliMusicProvider, createMusicProviders, extractBvFromText } from '@/music/providers'
 import { formatArtists } from '@/music/providers/helpers'
 import { extractQuotedMusicCard, findQuotedMessageId, readMessageElements, type QuotedMusicCard } from '@/music/quotedCard'
-import { shouldDeferSelection } from '@/music/selection'
 import { MusicSessionStore, type MusicSessionListTarget } from '@/music/session'
-import type { MusicItem, MusicPersonalizedKind, MusicPlayable, MusicSource } from '@/music/types'
+import {
+  MUSIC_SOURCE_LABELS,
+  type MusicBilibiliLinkCommand,
+  type MusicItem,
+  type MusicLyricsCommand,
+  type MusicPersonalizedCommand,
+  type MusicPersonalizedKind,
+  type MusicPlayable,
+  type MusicSearchCommand,
+  type MusicSelectCommand,
+  type MusicSource,
+  type MusicVoiceCommand
+} from '@/music/types'
 import { pcqqVoiceWarning, resolveVoiceFile, voiceUploadPlaceholder } from '@/music/voice'
 import { downloadFile } from '@/runtime/downloader'
 import { ensureTempDir, getTempRoot } from '@/runtime/temp'
 import { replyMusicList, replyMusicPlayable, replyPlainText, replyText, replyVoiceFileOrAudio } from '@/services/message'
+import { canSendResolverForward, resolveEventForwardIdentity } from '@/services/resolverForward'
 import { resolveResolverRedirectUrl } from '@/services/resolverHttp'
 import { validatePublicUrl } from '@/summary/urlSafety'
 
@@ -46,23 +58,21 @@ const store = new MusicSessionStore({
  * 启动会话清理定时器并返回它(便于测试或热重载时清除).
  * unref 让定时器不阻止进程退出,否则插件卸载后进程仍会因它驻留.
  */
-export const startSessionSweeper = (store: MusicSessionStore, intervalMs = 60_000) => {
+export const startSessionSweeper = (targetStore: MusicSessionStore, intervalMs = 60_000) => {
   const timer = setInterval(() => {
-    store.sweep()
+    targetStore.sweep()
   }, intervalMs)
   timer.unref?.()
   return timer
 }
 
 // 模块加载即启动:过期会话需要在无人交互时也按时清理与撤回
-startSessionSweeper(store)
+const defaultSweeperTimer = startSessionSweeper(store)
+export const stopDefaultSessionSweeper = () => clearInterval(defaultSweeperTimer)
 
 /** B站短链（b23.tv/bili2233.cn）和带追踪参数的链接先还原成含 BV 号的落地页。 */
 const expandBilibiliLink = async (url: string) => {
-  if (extractBvFromText(url)) {
-    // 落地页里的 BV 号即可，短链还原还会引入一次网络请求。
-    return url
-  }
+  if (extractBvFromText(url)) return url
   try {
     return await resolveResolverRedirectUrl(url)
   } catch {
@@ -77,26 +87,16 @@ const sessionKey = (e: Message) => {
   return `${scope}_${user}_${e.selfId}`
 }
 
-const providers = () => createMusicProviders()
-
-const sourceName = (source: MusicSource): string => ({
-  netease: '网易云',
-  qq: 'QQ音乐',
-  kuwo: '酷我',
-  kugou: '酷狗',
-  bilibili: '哔哩哔哩'
-})[source]
-
-const displayListKeyword = (keyword: string) => ({
+const PERSONALIZED_LABELS: Record<MusicPersonalizedKind, string> = {
   dailyRecommend: '每日推荐',
   radio: '个性电台',
   favorites: '我的收藏',
   random: '随机推荐'
-})[keyword] ?? keyword
+}
 
 const getProvider = (source: MusicSource) => {
-  const provider = providers().get(source)
-  if (!provider) throw new Error(`未启用音乐源：${sourceName(source)}`)
+  const provider = createMusicProviders().get(source)
+  if (!provider) throw new Error(`未启用音乐源：${MUSIC_SOURCE_LABELS[source]}`)
   return provider
 }
 
@@ -114,27 +114,6 @@ const musicUsage = [
   'QQ 个性化：#每日推荐、#个性电台、#我的收藏、#来首歌'
 ].join('\n')
 
-const botAccount = (e: Message) => {
-  const bot: unknown = e.bot
-  if (!bot || typeof bot !== 'object' || !('account' in bot)) return undefined
-  const account: unknown = bot.account
-  if (!account || typeof account !== 'object') return undefined
-  return account as { selfId?: string | number, name?: string }
-}
-
-const forwardIdentity = (e: Message) => {
-  const account = botAccount(e)
-  return {
-    id: String(account?.selfId || e.selfId || ''),
-    name: account?.name || '音乐'
-  }
-}
-
-const canSendForward = (e: Message) => {
-  const bot: unknown = e.bot
-  return Boolean(bot && typeof bot === 'object' && 'sendForwardMsg' in bot && typeof bot.sendForwardMsg === 'function')
-}
-
 /** 去掉 LRC 时间轴, 只留可读歌词(云崽转发正文). */
 export const stripLyricsTimeline = (lyrics: string) => lyrics
   .split(/\r?\n/)
@@ -144,7 +123,7 @@ export const stripLyricsTimeline = (lyrics: string) => lyrics
   .join('\n')
 
 const lyricsForwardNodes = (e: Message, item: MusicItem, blocks: string[]) => {
-  const identity = forwardIdentity(e)
+  const identity = resolveEventForwardIdentity(e, '音乐')
   const header = `${item.title}-${formatArtists(item.artists)}`
   const nodes: CustomNodeElement[] = []
 
@@ -166,7 +145,7 @@ const lyricsForwardNodes = (e: Message, item: MusicItem, blocks: string[]) => {
  */
 const replyLyrics = async (e: Message, item: MusicItem, blocks: string[]) => {
   const nodes = lyricsForwardNodes(e, item, blocks)
-  if (canSendForward(e)) {
+  if (canSendResolverForward(e)) {
     try {
       await e.bot.sendForwardMsg(e.contact, nodes, {
         source: '音乐歌词',
@@ -175,8 +154,8 @@ const replyLyrics = async (e: Message, item: MusicItem, blocks: string[]) => {
         news: [{ text: '点击查看完整歌词' }]
       })
       return
-    } catch {
-      // 频道/部分适配器不支持转发, 回退纯文本.
+    } catch (error) {
+      logger.warn(`[Hira-点歌] 歌词合并转发失败，退回纯文本：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -205,6 +184,15 @@ const readQuotedMusicCard = async (e: Message) => {
   }
 }
 
+const safeRemoveFile = (file: string | undefined) => {
+  if (!file || /^(?:https?:\/\/|base64:|file:\/\/)/i.test(file)) return
+  try {
+    fs.rmSync(file, { force: true })
+  } catch {
+    // 忽略清理失败
+  }
+}
+
 /**
  * 发送语音: 普通=真语音条(SILK), 高清=原音质直传, 直传失败降级 SILK.
  * 高清直传成功才提示 PCQQ 兼容性.
@@ -223,7 +211,8 @@ const sendPlayableVoice = async (e: Message, playable: MusicPlayable, highQualit
     try {
       const result = await e.reply(segment.record(playable.audioUrl))
       directMessageId = result?.messageId
-    } catch {
+    } catch (error) {
+      logger.warn(`[Hira-语音] 高清直传失败，降级 SILK 转码：${error instanceof Error ? error.message : String(error)}`)
       directMessageId = undefined
     }
 
@@ -235,16 +224,20 @@ const sendPlayableVoice = async (e: Message, playable: MusicPlayable, highQualit
       }
       return
     }
-    // 直传失败(音源格式不被语音端接受)时降级 SILK 真语音条.
   }
 
   let voiceFile: string | undefined
   try {
     voiceFile = await resolveVoiceFile(playable)
-  } catch {
+  } catch (error) {
+    logger.warn(`[Hira-语音] 音频转码失败，改用直链兜底：${error instanceof Error ? error.message : String(error)}`)
     voiceFile = undefined
   }
-  await replyVoiceFileOrAudio(e, playable, voiceFile)
+  try {
+    await replyVoiceFileOrAudio(e, playable, voiceFile)
+  } finally {
+    safeRemoveFile(voiceFile)
+  }
 }
 
 const musicFileExtension = (url: string) => {
@@ -285,6 +278,234 @@ const replyNoSongs = async (e: Message, personalized = false) => {
   await replyText(e, personalized ? '获取推荐歌曲失败，请重试！' : '没有找到歌曲！')
 }
 
+const sendAndTrackList = async (
+  e: Message,
+  key: string,
+  token: number,
+  items: MusicItem[],
+  page: number,
+  options: { startIndex: number, keyword: string, source: MusicSource, ttlSeconds: number }
+) => {
+  const listMessageId = await replyMusicList(e, items, page, options)
+  if (!listMessageId) return
+  const target: MusicSessionListTarget = { contact: e.contact, selfId: e.selfId, messageId: listMessageId }
+  // 渲染期间若用户又发了新搜索导致会话 token 变更，立即撤回这张过时列表图
+  if (!store.addListMessage(key, target, token)) {
+    void recallListMessage(target)
+  }
+}
+
+const handleSearchCommand = async (e: Message, command: MusicSearchCommand) => {
+  if (!command.keyword) {
+    await replyPlainText(e, musicUsage)
+    return true
+  }
+
+  const musicConfig = Config.music
+  const source = command.source ?? musicConfig.defaultSource
+  const page = 1
+  const provider = getProvider(source)
+  const items = await provider.search(command.keyword, page, musicConfig.pageSize)
+  if (items.length === 0) {
+    await replyNoSongs(e)
+    return true
+  }
+
+  const key = sessionKey(e)
+  await recallListMessages(store.takeListMessages(key))
+  const token = store.set(key, items, { keyword: command.keyword, source, page })
+
+  if (command.listMode || musicConfig.listModeDefault) {
+    await sendAndTrackList(e, key, token, items, page, {
+      startIndex: 1,
+      keyword: command.keyword,
+      source,
+      ttlSeconds: musicConfig.sessionTtlSeconds
+    })
+    return true
+  }
+
+  const first = store.select(key, 1)
+  if (!first) {
+    await replyNoSongs(e)
+    return true
+  }
+
+  const playable = await provider.getPlayable(first)
+  await replyMusicPlayable(e, playable)
+  return true
+}
+
+const handleSelectCommand = async (e: Message, command: MusicSelectCommand, next?: () => unknown) => {
+  const key = sessionKey(e)
+  const session = store.get(key)
+  if (shouldDeferSelection(e.msg, Boolean(session))) return next?.()
+  if (!session) {
+    await replyText(e, '当前没有可选择的点歌列表，先发送 #点歌 歌名')
+    return true
+  }
+
+  const item = selectItem(e, command.index)
+  if (!item) {
+    // 越界序号不是本插件的消息, 静默放行给其它插件, 不吞也不误导.
+    return next?.()
+  }
+  await replyMusicPlayable(e, await getProvider(item.source).getPlayable(item))
+  return true
+}
+
+const handleNextPageCommand = async (e: Message) => {
+  const key = sessionKey(e)
+  const session = store.get(key)
+  if (!session) {
+    await replyText(e, '当前没有点歌列表，先发送 #点歌 歌名')
+    return true
+  }
+
+  const musicConfig = Config.music
+  const page = session.meta.page + 1
+  const personalizedKind = session.meta.personalizedKind
+  const provider = getProvider(session.meta.source)
+  const items = personalizedKind && typeof provider.getPersonalized === 'function'
+    ? await provider.getPersonalized(personalizedKind, {
+      page,
+      pageSize: personalizedKind === 'dailyRecommend' ? 30 : musicConfig.pageSize
+    })
+    : await provider.search(session.meta.keyword, page, musicConfig.pageSize)
+
+  if (items.length === 0) {
+    await replyNoSongs(e)
+    return true
+  }
+
+  const appended = store.appendPage(key, items, page)
+  if (!appended) {
+    await replyText(e, '当前点歌列表已过期，请重新发送 #点歌 歌名')
+    return true
+  }
+
+  await sendAndTrackList(e, key, appended.token, items, page, {
+    startIndex: appended.startIndex,
+    keyword: session.meta.keyword,
+    source: session.meta.source,
+    ttlSeconds: musicConfig.sessionTtlSeconds
+  })
+  return true
+}
+
+const handleLyricsCommand = async (e: Message, command: MusicLyricsCommand) => {
+  const item = selectItem(e, command.index)
+  if (!item) {
+    await replyText(e, '当前没有可查询歌词的歌曲')
+    return true
+  }
+  const lyrics = await getProvider(item.source).getLyrics?.(item)
+  const blocks = (Array.isArray(lyrics) ? lyrics : [lyrics])
+    .filter((value): value is string => Boolean(value?.trim()))
+  if (blocks.length === 0) {
+    await replyText(e, '当前音乐源暂未返回歌词')
+    return true
+  }
+  await replyLyrics(e, item, blocks)
+  return true
+}
+
+const handleVoiceOrDownloadCommand = async (e: Message, command: MusicVoiceCommand | { type: 'download' }) => {
+  const musicConfig = Config.music
+  if (command.type === 'voice' && !musicConfig.voiceEnabled) {
+    await replyText(e, '语音点歌当前未开启')
+    return true
+  }
+
+  const card = await readQuotedMusicCard(e)
+  if (card) {
+    await validatePublicUrl(card.musicUrl)
+    const playable = playableOfCard(card)
+    if (command.type === 'download') {
+      await downloadPlayableAudio(e, playable)
+    } else {
+      await sendPlayableVoice(e, playable, Boolean(command.highQuality || musicConfig.highQuality))
+    }
+    return true
+  }
+
+  if (command.type === 'download') {
+    await replyText(e, '请引用一条音乐分享卡片后再发送 #下载音乐')
+    return true
+  }
+
+  const item = selectItem(e, command.index)
+  if (!item) {
+    await replyText(e, '当前没有可发送语音的歌曲')
+    return true
+  }
+  await sendPlayableVoice(e, await getProvider(item.source).getPlayable(item), Boolean(command.highQuality || musicConfig.highQuality))
+  return true
+}
+
+const handleBilibiliLinkCommand = async (e: Message, command: MusicBilibiliLinkCommand) => {
+  const provider = getProvider('bilibili')
+  if (!(provider instanceof BilibiliMusicProvider)) {
+    throw new Error('哔哩哔哩音乐源未就绪')
+  }
+  const item = await provider.fromLink(await expandBilibiliLink(command.url))
+  await replyMusicPlayable(e, await provider.getPlayable(item))
+  return true
+}
+
+const handlePersonalizedCommand = async (e: Message, command: MusicPersonalizedCommand) => {
+  const provider = getProvider('qq')
+  if (typeof provider.getPersonalized !== 'function') {
+    await replyText(e, '当前音乐源不支持个性化推荐，请配置 QQ 音乐 Cookie 后重试')
+    return true
+  }
+
+  const musicConfig = Config.music
+  const pageSize = command.type === 'dailyRecommend'
+    ? 30
+    : command.type === 'radio'
+      ? 5
+      : musicConfig.pageSize
+
+  if (command.type !== 'random') await replyPlainText(e, '请稍候…')
+  const page = command.type === 'favorites' ? command.page ?? 1 : 1
+  const items = await provider.getPersonalized(command.type, { page, pageSize })
+  if (items.length === 0) {
+    await replyNoSongs(e, true)
+    return true
+  }
+
+  if (command.type === 'random') {
+    await replyMusicPlayable(e, await provider.getPlayable(items[0]))
+    return true
+  }
+
+  const key = sessionKey(e)
+  await recallListMessages(store.takeListMessages(key))
+
+  if (command.type === 'radio') {
+    // 电台只推歌, 不进入列表选择也不建可翻页会话: 上游 get_radio_track 不接受 page.
+    await replyMusicPlayable(e, await provider.getPlayable(items[0]))
+    return true
+  }
+
+  const keyword = PERSONALIZED_LABELS[command.type]
+  const token = store.set(key, items, {
+    keyword,
+    source: 'qq',
+    page,
+    personalizedKind: command.type
+  })
+
+  await sendAndTrackList(e, key, token, items, page, {
+    startIndex: 1,
+    keyword,
+    source: 'qq',
+    ttlSeconds: musicConfig.sessionTtlSeconds
+  })
+  return true
+}
+
 export const handleMusicMessage = async (e: Message, next?: () => unknown) => {
   if (!isHiraAppEnabled()) return next?.()
   if (!Config.music.enabled) return next?.()
@@ -294,209 +515,25 @@ export const handleMusicMessage = async (e: Message, next?: () => unknown) => {
   if (command.type === 'none') return next?.()
 
   try {
-    if (command.type === 'search') {
-      if (!command.keyword) {
-        await replyPlainText(e, musicUsage)
-        return true
-      }
-
-      const source = command.source ?? Config.music.defaultSource
-      const page = 1
-      const items = await getProvider(source).search(command.keyword, page, Config.music.pageSize)
-      if (items.length === 0) {
-        await replyNoSongs(e)
-        return true
-      }
-
-      const key = sessionKey(e)
-      // 换歌自动撤上一条列表(含翻页产生的所有列表图),避免聊天区留垃圾图
-      await recallListMessages(store.takeListMessages(key))
-      store.set(key, items, { keyword: command.keyword, source, page })
-
-      if (command.listMode || Config.music.listModeDefault) {
-        const listMessageId = await replyMusicList(e, items, page, {
-          startIndex: 1,
-          keyword: command.keyword,
-          source,
-          ttlSeconds: Config.music.sessionTtlSeconds
-        })
-        if (listMessageId) store.addListMessage(key, { contact: e.contact, selfId: e.selfId, messageId: listMessageId })
-        return true
-      }
-
-      const first = store.select(key, 1)
-      if (!first) {
-        await replyNoSongs(e)
-        return true
-      }
-
-      const playable = await getProvider(first.source).getPlayable(first)
-      await replyMusicPlayable(e, playable)
-      return true
-    }
-
-    if (command.type === 'select') {
-      if (shouldDeferSelection(e.msg, Boolean(store.get(sessionKey(e))))) return next?.()
-
-      const key = sessionKey(e)
-      const session = store.get(key)
-      if (!session) {
-        await replyText(e, '当前没有可选择的点歌列表，先发送 #点歌 歌名')
-        return true
-      }
-
-      const item = selectItem(e, command.index)
-      if (!item) {
-        // 越界序号不是本插件的消息, 静默放行给其它插件, 不吞也不误导.
-        return next?.()
-      }
-      await replyMusicPlayable(e, await getProvider(item.source).getPlayable(item))
-      return true
-    }
-
-    if (command.type === 'nextPage') {
-      const key = sessionKey(e)
-      const session = store.get(key)
-      if (!session) {
-        await replyText(e, '当前没有点歌列表，先发送 #点歌 歌名')
-        return true
-      }
-
-      const page = session.meta.page + 1
-      // 个性化歌单(收藏等)的翻页走各自接口, 不能拿 "我的收藏" 当搜索词.
-      const personalizedKind: MusicPersonalizedKind | undefined = session.meta.source === 'qq' && ['dailyRecommend', 'radio', 'favorites', 'random'].includes(session.meta.keyword)
-        ? session.meta.keyword as MusicPersonalizedKind
-        : undefined
-      const provider = getProvider(session.meta.source)
-      const items = personalizedKind && typeof provider.getPersonalized === 'function'
-        ? await provider.getPersonalized(personalizedKind, {
-          page,
-          pageSize: personalizedKind === 'dailyRecommend' ? 30 : Config.music.pageSize
-        })
-        : await provider.search(session.meta.keyword, page, Config.music.pageSize)
-      if (items.length === 0) {
-        await replyNoSongs(e)
-        return true
-      }
-
-      // 追加而非覆盖:序号跨页连续,下一页续期 TTL
-      const appended = store.appendPage(key, items, page)
-      const startIndex = appended?.startIndex ?? session.startIndex + session.items.length
-      const listMessageId = await replyMusicList(e, items, page, {
-        startIndex,
-        keyword: displayListKeyword(session.meta.keyword),
-        source: session.meta.source,
-        ttlSeconds: Config.music.sessionTtlSeconds
-      })
-      if (listMessageId) store.addListMessage(key, { contact: e.contact, selfId: e.selfId, messageId: listMessageId })
-      return true
-    }
-
-    if (command.type === 'lyrics') {
-      const item = selectItem(e, command.index)
-      if (!item) {
-        await replyText(e, '当前没有可查询歌词的歌曲')
-        return true
-      }
-      const lyrics = await getProvider(item.source).getLyrics?.(item)
-      const blocks = (Array.isArray(lyrics) ? lyrics : [lyrics])
-        .filter((value): value is string => Boolean(value?.trim()))
-      if (blocks.length === 0) {
-        await replyText(e, '当前音乐源暂未返回歌词')
-        return true
-      }
-      await replyLyrics(e, item, blocks)
-      return true
-    }
-
-    if (command.type === 'voice' || command.type === 'download') {
-      if (command.type === 'voice' && !Config.music.voiceEnabled) {
-        await replyText(e, '语音点歌当前未开启')
-        return true
-      }
-
-      const card = await readQuotedMusicCard(e)
-      if (card) {
-        await validatePublicUrl(card.musicUrl)
-        const playable = playableOfCard(card)
-        if (command.type === 'download') {
-          await downloadPlayableAudio(e, playable)
-        } else {
-          await sendPlayableVoice(e, playable, command.highQuality === true)
-        }
-        return true
-      }
-
-      if (command.type === 'download') {
-        await replyText(e, '请引用一条音乐分享卡片后再发送 #下载音乐')
-        return true
-      }
-
-      const item = selectItem(e, command.index)
-      if (!item) {
-        await replyText(e, '当前没有可发送语音的歌曲')
-        return true
-      }
-      await sendPlayableVoice(e, await getProvider(item.source).getPlayable(item), Boolean(command.highQuality || Config.music.highQuality))
-      return true
-    }
-
-    if (command.type === 'bilibiliLink') {
-      const provider = getProvider('bilibili') as BilibiliMusicProvider
-      const item = await provider.fromLink(await expandBilibiliLink(command.url))
-      await replyMusicPlayable(e, await provider.getPlayable(item))
-      return true
-    }
-
-    if (command.type === 'random' || command.type === 'radio' || command.type === 'favorites' || command.type === 'dailyRecommend') {
-      const provider = getProvider('qq')
-      if (typeof provider.getPersonalized !== 'function') {
-        await replyText(e, '当前音乐源不支持个性化推荐，请配置 QQ 音乐 Cookie 后重试')
-        return true
-      }
-
-      const pageSize = command.type === 'dailyRecommend'
-        ? 30
-        : command.type === 'radio'
-          ? 5
-          : Config.music.pageSize
-
-      if (command.type !== 'random') await replyPlainText(e, '请稍候…')
-      const items = await provider.getPersonalized(command.type, {
-        page: command.type === 'favorites' ? command.page ?? 1 : 1,
-        pageSize
-      })
-      if (items.length === 0) {
-        await replyNoSongs(e, true)
-        return true
-      }
-
-      if (command.type === 'random') {
-        await replyMusicPlayable(e, await provider.getPlayable(items[0]))
-        return true
-      }
-
-      const key = sessionKey(e)
-      await recallListMessages(store.takeListMessages(key))
-
-      if (command.type === 'radio') {
-        // 电台只推歌, 不进入列表选择也不建可翻页会话: 上游 get_radio_track 不接受 page,
-        // 建会话会让 #下一页 重复拉同一批歌 (评审 I2). 取首条直接播放.
-        await replyMusicPlayable(e, await provider.getPlayable(items[0]))
-        return true
-      }
-
-      const page = command.type === 'favorites' ? command.page ?? 1 : 1
-      store.set(key, items, { keyword: command.type, source: 'qq', page })
-
-      const listMessageId = await replyMusicList(e, items, page, {
-        startIndex: 1,
-        keyword: displayListKeyword(command.type),
-        source: 'qq',
-        ttlSeconds: Config.music.sessionTtlSeconds
-      })
-      if (listMessageId) store.addListMessage(key, { contact: e.contact, selfId: e.selfId, messageId: listMessageId })
-      return true
+    switch (command.type) {
+      case 'search':
+        return await handleSearchCommand(e, command)
+      case 'select':
+        return await handleSelectCommand(e, command, next)
+      case 'nextPage':
+        return await handleNextPageCommand(e)
+      case 'lyrics':
+        return await handleLyricsCommand(e, command)
+      case 'voice':
+      case 'download':
+        return await handleVoiceOrDownloadCommand(e, command)
+      case 'bilibiliLink':
+        return await handleBilibiliLinkCommand(e, command)
+      case 'random':
+      case 'radio':
+      case 'favorites':
+      case 'dailyRecommend':
+        return await handlePersonalizedCommand(e, command)
     }
   } catch (error) {
     await replyText(e, error instanceof Error ? error.message : String(error))

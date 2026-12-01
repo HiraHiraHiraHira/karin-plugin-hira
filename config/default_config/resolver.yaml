@@ -7,9 +7,6 @@ kkkCompat: true
 # 是否额外发送评论/回复合并转发
 commentsEnabled: true
 
-# 自动解析优先级。保持低于 KKK 的默认最高优先级。
-priority: 900
-
 # 最大视频时长，单位秒；WebUI 中按分钟填写
 maxVideoDurationSeconds: 480
 

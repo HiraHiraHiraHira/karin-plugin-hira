@@ -2,11 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 
 import axios from 'axios'
 
 import { Config } from '@/config'
-import { toAxiosProxy } from '@/services/http'
+import { replaceFileAtomicSync } from '@/runtime/atomicWrite'
+import { DEFAULT_USER_AGENT, toAxiosProxy } from '@/services/http'
 
 export type DownloadOptions = {
   url: string
@@ -16,8 +18,6 @@ export type DownloadOptions = {
   maxBytes?: number
   proxy?: string
 }
-
-const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 const contentLengthOf = (value: unknown) => {
   const contentLength = typeof value === 'string' ? value : undefined
@@ -40,11 +40,18 @@ const byteLimit = (maxBytes: number | undefined) => {
   })
 }
 
-const writeDownloadedBody = async (body: NodeJS.ReadableStream | ReadableStream<Uint8Array>, output: string, maxBytes?: number) => {
-  const webBody = body as ReadableStream<Uint8Array>
-  const source = typeof (webBody as any).getReader === 'function'
-    ? Readable.fromWeb(webBody as any)
-    : body as NodeJS.ReadableStream
+const isWebReadableStream = (
+  body: NodeJS.ReadableStream | ReadableStream<Uint8Array>
+): body is ReadableStream<Uint8Array> => typeof (body as Partial<ReadableStream<Uint8Array>>).getReader === 'function'
+
+const writeDownloadedBody = async (
+  body: NodeJS.ReadableStream | ReadableStream<Uint8Array>,
+  output: string,
+  maxBytes?: number
+) => {
+  const source = isWebReadableStream(body)
+    ? Readable.fromWeb(body as unknown as NodeWebReadableStream<Uint8Array>)
+    : body
   const limiter = byteLimit(maxBytes)
   if (limiter) {
     await pipeline(source, limiter, fs.createWriteStream(output))
@@ -59,57 +66,61 @@ export const downloadFile = async (options: DownloadOptions) => {
   const temporaryOutput = `${options.output}.part-${process.pid}-${Math.random().toString(36).slice(2)}`
   fs.mkdirSync(path.dirname(options.output), { recursive: true })
 
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+
   try {
+    const headers = {
+      'User-Agent': DEFAULT_USER_AGENT,
+      ...options.headers
+    }
+
     if (options.proxy?.trim()) {
-      const response = await axios.get(options.url, {
-        headers: {
-          'User-Agent': userAgent,
-          ...options.headers
-        },
+      const response = await axios.get<NodeJS.ReadableStream & { destroy?: () => void }>(options.url, {
+        headers,
         timeout: timeoutMs,
         proxy: toAxiosProxy(options.proxy.trim()),
         responseType: 'stream',
         maxRedirects: 5,
+        signal: controller.signal,
         validateStatus: () => true
       })
-      if (response.status < 200 || response.status >= 300) throw new Error(`下载失败：HTTP ${response.status}`)
+      if (response.status < 200 || response.status >= 300) {
+        response.data?.destroy?.()
+        throw new Error(`下载失败：HTTP ${response.status}`)
+      }
 
       const contentLength = contentLengthOf(response.headers['content-length'])
       if (maxBytes !== undefined && contentLength !== undefined && contentLength > maxBytes) {
-        response.data.destroy()
+        response.data?.destroy?.()
         throw new Error(`下载内容超过 ${maxBytes} 字节限制`)
       }
       await writeDownloadedBody(response.data, temporaryOutput, maxBytes)
     } else {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const response = await fetch(options.url, {
-          headers: {
-            'User-Agent': userAgent,
-            ...options.headers
-          },
-          redirect: 'follow',
-          signal: controller.signal
-        })
-        if (!response.ok || !response.body) throw new Error(`下载失败：HTTP ${response.status}`)
-
-        const contentLength = contentLengthOf(response.headers.get('content-length'))
-        if (maxBytes !== undefined && contentLength !== undefined && contentLength > maxBytes) {
-          await response.body.cancel()
-          throw new Error(`下载内容超过 ${maxBytes} 字节限制`)
-        }
-        await writeDownloadedBody(response.body, temporaryOutput, maxBytes)
-      } finally {
-        clearTimeout(timeout)
+      const response = await fetch(options.url, {
+        headers,
+        redirect: 'follow',
+        signal: controller.signal
+      })
+      if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new Error(`下载失败：HTTP ${response.status}`)
       }
+
+      const contentLength = contentLengthOf(response.headers.get('content-length'))
+      if (maxBytes !== undefined && contentLength !== undefined && contentLength > maxBytes) {
+        await response.body.cancel()
+        throw new Error(`下载内容超过 ${maxBytes} 字节限制`)
+      }
+      await writeDownloadedBody(response.body, temporaryOutput, maxBytes)
     }
 
-    fs.rmSync(options.output, { force: true })
-    fs.renameSync(temporaryOutput, options.output)
+    replaceFileAtomicSync(temporaryOutput, options.output)
     return options.output
   } catch (error) {
     fs.rmSync(temporaryOutput, { force: true })
     throw error
+  } finally {
+    clearTimeout(timeout)
   }
 }

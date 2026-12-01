@@ -4,13 +4,16 @@ export const isSemverGreater = (remote: string, local: string): boolean => {
   const parse = (value: string) => {
     const normalized = value.trim().replace(/^[vV]/, '')
     const [withoutBuild] = normalized.split('+', 2)
-    const [core, prereleaseText] = withoutBuild.split('-', 2)
-    const [major = '0', minor = '0', patch = '0'] = core.split('.')
+    const dashIndex = withoutBuild.indexOf('-')
+    const core = dashIndex >= 0 ? withoutBuild.slice(0, dashIndex) : withoutBuild
+    const prereleaseText = dashIndex >= 0 ? withoutBuild.slice(dashIndex + 1) : ''
+    const parts = core.split('.')
+    if (parts.length < 1 || parts.length > 3 || parts.some(part => !/^\d+$/.test(part))) return undefined
 
     return {
-      major: Number.parseInt(major, 10) || 0,
-      minor: Number.parseInt(minor, 10) || 0,
-      patch: Number.parseInt(patch, 10) || 0,
+      major: Number.parseInt(parts[0], 10),
+      minor: Number.parseInt(parts[1] ?? '0', 10),
+      patch: Number.parseInt(parts[2] ?? '0', 10),
       prerelease: prereleaseText ? prereleaseText.split('.') : []
     }
   }
@@ -34,6 +37,7 @@ export const isSemverGreater = (remote: string, local: string): boolean => {
 
   const remoteVersion = parse(remote)
   const localVersion = parse(local)
+  if (!remoteVersion || !localVersion) return false
 
   if (remoteVersion.major !== localVersion.major) return remoteVersion.major > localVersion.major
   if (remoteVersion.minor !== localVersion.minor) return remoteVersion.minor > localVersion.minor

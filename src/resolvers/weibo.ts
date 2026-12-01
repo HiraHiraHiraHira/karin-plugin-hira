@@ -1,6 +1,16 @@
 import { fetchResolverJson, fetchResolverText } from '@/services/resolverHttp'
 
 import type { ResolvedPost, ResolverResult, RichCommentBlock, RichContentBlock } from './types'
+import {
+  asRecord,
+  firstInt,
+  firstText as firstString,
+  matchesHost,
+  parseJsonObjectFrom,
+  pushUnique,
+  resolverFailure,
+  stripHtmlText as stripHtml
+} from './utils'
 
 const alphabet = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
@@ -43,13 +53,13 @@ export const extractWeiboId = (input: string) => {
   const path = parsed.pathname
   const hostname = parsed.hostname.toLowerCase()
 
-  if (hostname === 'm.weibo.cn' || hostname.endsWith('.m.weibo.cn')) {
+  if (matchesHost(hostname, 'm.weibo.cn')) {
     return path.match(/\/(?:detail|status)\/([A-Za-z0-9]+)/)?.[1]
       || path.match(/\/[A-Za-z0-9]+\/([A-Za-z0-9]+)/)?.[1]
   }
 
   const mid = parsed.searchParams.get('mid')
-  if (hostname === 'weibo.com' || hostname.endsWith('.weibo.com')) {
+  if (matchesHost(hostname, 'weibo.com')) {
     if (path.includes('/tv/show') && mid) return /^\d+$/.test(mid) ? mid2id(mid) : mid
     return path.match(/\/[A-Za-z0-9]+\/([A-Za-z0-9]+)/)?.[1]
   }
@@ -57,32 +67,7 @@ export const extractWeiboId = (input: string) => {
   return undefined
 }
 
-const stripHtml = (text: string) => text
-  .replace(/<br\s*\/?>/gi, '\n')
-  .replace(/<[^>]+>/g, '')
-  .replace(/&nbsp;/g, ' ')
-  .replace(/&amp;/g, '&')
-  .replace(/&lt;/g, '<')
-  .replace(/&gt;/g, '>')
-  .replace(/&#39;/g, '\'')
-  .replace(/&quot;/g, '"')
-  .trim()
-
-const asObject = (value: unknown): Record<string, any> | undefined => {
-  return typeof value === 'object' && value !== null ? value as Record<string, any> : undefined
-}
-
-const firstString = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim()
-  }
-  return undefined
-}
-
-const pushUnique = (items: string[], value: unknown) => {
-  const url = firstString(value)
-  if (url && !items.includes(url)) items.push(url)
-}
+const asObject = (value: unknown): Record<string, any> | undefined => asRecord(value)
 
 const statusText = (status: Record<string, any> | undefined) => {
   if (!status) return ''
@@ -155,56 +140,11 @@ const weiboStatusRequestId = (status: Record<string, any>, fallback: string) => 
   fallback
 ) || fallback
 
-const parseJsonObjectFrom = (text: string, start: number) => {
-  const open = text.indexOf('{', start)
-  if (open < 0) return undefined
-
-  let depth = 0
-  let inString = false
-  let escaped = false
-  for (let index = open; index < text.length; index++) {
-    const char = text[index]
-    if (inString) {
-      if (escaped) {
-        escaped = false
-      } else if (char === '\\') {
-        escaped = true
-      } else if (char === '"') {
-        inString = false
-      }
-      continue
-    }
-
-    if (char === '"') {
-      inString = true
-      continue
-    }
-    if (char === '{') depth++
-    if (char === '}') depth--
-    if (depth === 0) {
-      try {
-        return JSON.parse(text.slice(open, index + 1)) as Record<string, any>
-      } catch {
-        return undefined
-      }
-    }
-  }
-
-  return undefined
-}
-
 export const extractWeiboStatusFromDetailHtml = (html: string) => {
   const statusKey = html.search(/"status"\s*:/)
   if (statusKey < 0) return undefined
   const colon = html.indexOf(':', statusKey)
   return parseJsonObjectFrom(html, colon + 1)
-}
-
-/** 微博评论接口的 like_count / total_number 常是字符串或缺失，统一成数字，缺失返回 undefined 让渲染层跳过。 */
-const commentCount = (value: unknown) => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
-  return undefined
 }
 
 const formatCommentTime = (value: unknown) => {
@@ -218,8 +158,11 @@ const formatCommentTime = (value: unknown) => {
 
 /** R 插件取 hotflow 前 20 条并展示点赞数、时间和来源；这里同样保留三条元数据，交给发送侧渲染。 */
 export const normalizeWeiboComments = (payload: unknown): RichCommentBlock[] => {
-  const root = payload as { data?: { data?: Array<Record<string, any>> } }
-  return (root.data?.data ?? []).slice(0, 20).flatMap(comment => {
+  const data = asRecord(asRecord(payload)?.data)
+  const list = Array.isArray(data?.data) ? data.data : []
+  return list.slice(0, 20).flatMap(rawComment => {
+    const comment = asObject(rawComment)
+    if (!comment) return []
     const text = stripHtml(String(comment.text || ''))
     if (!text) return []
     const block: RichCommentBlock = {
@@ -227,9 +170,9 @@ export const normalizeWeiboComments = (payload: unknown): RichCommentBlock[] => 
       text,
       images: []
     }
-    const likeCount = commentCount(comment.like_count)
+    const likeCount = firstInt(comment.like_count)
     if (likeCount !== undefined) block.likeCount = likeCount
-    const replyCount = commentCount(comment.total_number)
+    const replyCount = firstInt(comment.total_number)
     if (replyCount !== undefined) block.replyCount = replyCount
     const time = formatCommentTime(comment.created_at)
     if (time) block.time = time
@@ -358,16 +301,17 @@ const fetchWeiboVoteImages = async (uid: string, id: string, headers: Record<str
 
 export const resolveWeibo = async (url: string, cookie = ''): Promise<ResolverResult> => {
   const id = extractWeiboId(url)
-  if (!id) return { platform: 'weibo', displayName: '微博', ok: false, reason: '无法识别微博 ID' }
+  if (!id) return resolverFailure('weibo', '微博', '无法识别微博 ID')
 
   const headers: Record<string, string> = { Referer: 'https://weibo.com/' }
   if (cookie) headers.Cookie = cookie
 
+  let detailHtml: string | undefined
   try {
     let status: Record<string, any> | undefined
     try {
-      const html = await fetchResolverText(`https://m.weibo.cn/detail/${encodeURIComponent(id)}`, { headers })
-      status = extractWeiboStatusFromDetailHtml(html)
+      detailHtml = await fetchResolverText(`https://m.weibo.cn/detail/${encodeURIComponent(id)}`, { headers })
+      status = extractWeiboStatusFromDetailHtml(detailHtml)
     } catch {
       status = undefined
     }
@@ -376,7 +320,7 @@ export const resolveWeibo = async (url: string, cookie = ''): Promise<ResolverRe
       const data = await fetchResolverJson<{ data?: Record<string, any> }>(`https://m.weibo.cn/statuses/show?id=${encodeURIComponent(id)}`, {
         headers: { ...headers, 'X-Requested-With': 'XMLHttpRequest' }
       })
-      status = data.data
+      status = asObject(data?.data)
     }
     if (!status) throw new Error('微博接口没有返回数据')
     const requestId = weiboStatusRequestId(status, id)
@@ -401,6 +345,7 @@ export const resolveWeibo = async (url: string, cookie = ''): Promise<ResolverRe
         result.images = voteImages
         result.extras = {
           ...result.extras,
+          coverUrl: result.extras?.coverUrl || voteImages[0],
           contentBlocks: [
             ...(result.extras?.contentBlocks ?? []),
             ...voteImages.map(image => ({ type: 'image' as const, url: image }))
@@ -411,10 +356,10 @@ export const resolveWeibo = async (url: string, cookie = ''): Promise<ResolverRe
 
     return result
   } catch {
-    // 接口失败时只能退回页面标题；页面也拿不到就明确报错，不要发一条空卡片冒充解析成功。
+    // 接口失败时复用已抓到的 detailHtml（若之前没抓到再补一次）提取页面标题，避免重复请求同一 URL。
     try {
-      const html = await fetchResolverText(`https://m.weibo.cn/detail/${encodeURIComponent(id)}`, { headers })
-      const title = stripHtml(html.match(/<title>(.*?)<\/title>/i)?.[1] || '')
+      const html = detailHtml ?? await fetchResolverText(`https://m.weibo.cn/detail/${encodeURIComponent(id)}`, { headers })
+      const title = stripHtml(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '')
       if (title && title !== '微博') {
         return {
           platform: 'weibo',
@@ -429,11 +374,10 @@ export const resolveWeibo = async (url: string, cookie = ''): Promise<ResolverRe
       // Fall through to the explicit failure below.
     }
 
-    return {
-      platform: 'weibo',
-      displayName: '微博',
-      ok: false,
-      reason: cookie ? '微博页面和接口都没有返回内容，Cookie 可能已失效' : '微博页面和接口都没有返回内容，可尝试配置 resolver.cookies.weibo'
-    }
+    return resolverFailure(
+      'weibo',
+      '微博',
+      cookie ? '微博页面和接口都没有返回内容，Cookie 可能已失效' : '微博页面和接口都没有返回内容，可尝试配置 resolver.cookies.weibo'
+    )
   }
 }

@@ -18,7 +18,7 @@ const resolvePluginRoot = (startUrl: string) => {
     dir = parent
   }
 
-  return path.resolve(startUrl, '../..')
+  return path.resolve(path.dirname(startUrl), '../..')
 }
 
 const pluginPath = resolvePluginRoot(fileURLToPath(import.meta.url))

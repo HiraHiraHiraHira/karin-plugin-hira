@@ -1,12 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { logger } from 'node-karin'
 import { karinPathBase } from 'node-karin/root'
 
 import { Root } from '@/root'
 import { atomicWriteFileSync } from '@/runtime/atomicWrite'
 
-import { leafModuleIds, moduleById, switchModules } from './modules'
+import { collectDescendantIds, moduleById, rootModuleIds, switchModules } from './modules'
 
 export type GroupSwitchProfile = {
   /** 被关闭的模块 id。未列出的都视为开启，文件保持最小 */
@@ -42,7 +43,11 @@ const readFile = (): SwitchFile => {
     const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : emptyFile()
     cache = { mtimeMs: stat.mtimeMs, size: stat.size, data }
     return data
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code !== 'ENOENT') {
+      logger.warn(`[karin-plugin-hira] 读取群开关配置失败，已回退为空状态: ${error}`)
+    }
     return emptyFile()
   }
 }
@@ -116,9 +121,9 @@ export const applySwitchChanges = (
       continue
     }
     current.add(change.moduleId)
-    // 关上位模块时顺手清掉下位记录，重新开启时行为才符合直觉
-    for (const child of switchModules) {
-      if (child.parent === change.moduleId) current.delete(child.id)
+    // 关上位模块时递归清掉所有下位及孙级记录，重新开启时行为才符合直觉
+    for (const descendantId of collectDescendantIds(change.moduleId)) {
+      current.delete(descendantId)
     }
   }
 
@@ -154,10 +159,11 @@ export const setAllModules = (
     return true
   }
 
-  const disabled = [...new Set([...leafModuleIds, ...switchModules
-    .filter(module => module.parent)
-    .map(module => module.id)])]
-  data[key] = { disabled, updatedAt: Date.now(), updatedBy: operator }
+  const current = new Set(data[key]?.disabled ?? [])
+  const alreadyAllDisabled = rootModuleIds.every(id => current.has(id)) && current.size === rootModuleIds.length
+  if (alreadyAllDisabled) return false
+
+  data[key] = { disabled: [...rootModuleIds], updatedAt: Date.now(), updatedBy: operator }
   writeFile(data)
   return true
 }

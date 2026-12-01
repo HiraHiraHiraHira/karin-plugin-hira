@@ -110,8 +110,8 @@ const readFirstRenderedHtml = () => {
   return fs.readFileSync(String(file), 'utf-8')
 }
 
-vi.mock('@/apps/installSource', async importOriginal => ({
-  ...await importOriginal<typeof import('@/apps/installSource')>(),
+vi.mock('@/update/installSource', async importOriginal => ({
+  ...await importOriginal<typeof import('@/update/installSource')>(),
   isNpmRegistrySpec: (spec: string | undefined) => spec === '^0.1.0'
 }))
 

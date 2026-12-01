@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { logger } from 'node-karin'
+
 import { Config } from '@/config'
 import { formatArtists } from '@/music/providers/helpers'
 import { encodeSilkFile } from '@/music/silk'
@@ -40,7 +42,7 @@ export const isAmrAudioUrl = (url: string) => /\.amr(?:[?#]|$)/i.test(url)
 /**
  * 普通语音: 下载 → WAV(24k 单声道) → SILK.
  * SILK 是 QQ 语音端原生格式, 发送后是真语音条(等价云崽 uploadRecord 的转码路径).
- * silk-wasm 不可用时退回 opus ogg, 保证至少能发出语音.
+ * silk-wasm 不可用时退回 mp3，保证至少能发出语音.
  */
 export const transcodePlayableToVoice = async (playable: MusicPlayable, options: { highQuality?: boolean } = {}) => {
   const paths = buildVoiceTempPaths()
@@ -58,7 +60,8 @@ export const transcodePlayableToVoice = async (playable: MusicPlayable, options:
         format: 'wav'
       })
       return await encodeSilkFile(paths.wav, paths.silk)
-    } catch {
+    } catch (silkError) {
+      logger.warn(`[Hira-语音] SILK 编码失败，降级 mp3：${silkError instanceof Error ? silkError.message : String(silkError)}`)
       await runFfmpeg({
         input: paths.source,
         output: paths.output,

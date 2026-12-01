@@ -1,6 +1,5 @@
-import karin, { common, segment, type Elements, type Message } from 'node-karin'
+import karin, { segment, type Message } from 'node-karin'
 
-import { isGroupModuleEnabled, isHiraAppEnabled } from '@/apps/runtime'
 import { Config } from '@/config'
 import { lightCommandReg, parseLightCommand } from '@/light/commandParser'
 import {
@@ -12,38 +11,21 @@ import {
   tiredPrompt
 } from '@/light/service'
 import { replyImage, replyPlainText } from '@/services/message'
-import { canSendResolverForward, resolveEventForwardIdentity } from '@/services/resolverForward'
+import { sendForwardOrFallback } from '@/services/resolverForward'
+import { errorMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
 
 const CAT_COUNT = 10
 
-/**
- * R query.js 用 `makeForwardMsg` 合并转发：多图/多条结果都收在一条聊天记录里。
- * 适配器不支持转发或转发失败时，退回调用方给的兜底发送。
- */
-const sendForward = async (
-  e: Message,
-  messages: Elements[][],
-  options: { title: string, prompt: string, fallback: () => Promise<unknown> }
-) => {
-  if (canSendResolverForward(e)) {
-    const identity = resolveEventForwardIdentity(e, options.title)
-    try {
-      await e.bot.sendForwardMsg(e.contact, common.makeForward(messages, identity.id, identity.name), {
-        source: options.title,
-        summary: options.prompt,
-        prompt: options.prompt,
-        news: [{ text: '点击查看完整内容' }]
-      })
-      return
-    } catch {
-      // 部分适配器声明了 sendForwardMsg 但群里不可用，继续走兜底
-    }
-  }
-  await options.fallback()
+const lightCommandModules: Record<string, string> = {
+  cat: 'light:cat',
+  buyerShow: 'light:buyer',
+  tired: 'light:tired',
+  medicine: 'light:query',
+  software: 'light:query'
 }
 
 const sendImagesForward = async (e: Message, urls: string[], title: string) => {
-  await sendForward(e, urls.map(url => [segment.image(url)]), {
+  await sendForwardOrFallback(e, urls.map(url => [segment.image(url)]), {
     title,
     prompt: `查看 ${urls.length} 张图片`,
     fallback: async () => {
@@ -57,16 +39,8 @@ export const lightHandler = async (e: Message, next?: () => unknown) => {
   if (!Config.light.enabled) return next?.()
   const command = parseLightCommand(e.msg)
   if (command.type === 'none') return next?.()
-  // 娱乐（猫图/买家秀/累了）和查询（医药/软件）分开关，群里往往只想关其中一个；
-  // 娱乐内部再拆到单条命令，猫图有人用、累了没人看时可以只关后者
-  const commandModule: Record<string, string> = {
-    cat: 'light:cat',
-    buyerShow: 'light:buyer',
-    tired: 'light:tired',
-    medicine: 'light:query',
-    software: 'light:query'
-  }
-  const lightModule = commandModule[command.type]
+
+  const lightModule = lightCommandModules[command.type]
   if (lightModule && !isGroupModuleEnabled(e, lightModule)) return next?.()
 
   try {
@@ -98,7 +72,7 @@ export const lightHandler = async (e: Message, next?: () => unknown) => {
 
     if (result.type === 'forward') {
       const { title, prompt, lines } = result
-      await sendForward(e, lines.map(line => [segment.text(line)]), {
+      await sendForwardOrFallback(e, lines.map(line => [segment.text(line)]), {
         title,
         prompt,
         fallback: async () => replyPlainText(e, lines.join('\n\n'))
@@ -109,7 +83,7 @@ export const lightHandler = async (e: Message, next?: () => unknown) => {
       await replyPlainText(e, `${result.title}\n${result.text}`)
     }
   } catch (error) {
-    await replyPlainText(e, error instanceof Error ? error.message : String(error))
+    await replyPlainText(e, errorMessage(error))
   }
   return true
 }

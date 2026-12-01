@@ -4,17 +4,17 @@ import type { ResolverConfig } from '@/types/config'
 
 import { logResolverStage } from './resolverLog'
 import type { ResolvedPost, ResolverFailure, ResolverResult, ResolverVideo, RichContentBlock } from './types'
+import {
+  asRecord,
+  decodeHtmlEntities,
+  matchesHost,
+  resolverFailure,
+  toFiniteNumber as normalizeNumber
+} from './utils'
 
-const failure = (reason: string): ResolverFailure => ({
-  platform: 'bilibili',
-  displayName: '哔哩哔哩',
-  ok: false,
-  reason
-})
+const failure = (reason: string): ResolverFailure => resolverFailure('bilibili', '哔哩哔哩', reason)
 
-const asObject = (value: unknown): Record<string, any> | undefined => {
-  return typeof value === 'object' && value !== null ? value as Record<string, any> : undefined
-}
+const asObject = (value: unknown): Record<string, any> | undefined => asRecord(value)
 
 const stringArray = (value: unknown) => {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())) : []
@@ -59,8 +59,7 @@ export const extractBilibiliPage = (url: string) => {
 
 export const isBilibiliShortUrl = (url: string) => {
   try {
-    const hostname = new URL(url).hostname.toLowerCase()
-    return hostname === 'b23.tv' || hostname === 'bili2233.cn' || hostname.endsWith('.b23.tv') || hostname.endsWith('.bili2233.cn')
+    return matchesHost(new URL(url).hostname, ['b23.tv', 'bili2233.cn'])
   } catch {
     return false
   }
@@ -119,6 +118,15 @@ const bilibiliCookieHeader = (cookie: string) => {
   return /SESSDATA\s*=/i.test(value) ? value : `SESSDATA=${value}`
 }
 
+const buildBilibiliHeaders = (cookie: string, referer = 'https://www.bilibili.com/'): Record<string, string> => {
+  const cookieHeader = bilibiliCookieHeader(cookie)
+  return {
+    'User-Agent': bilibiliUserAgent,
+    Referer: referer,
+    ...(cookieHeader ? { Cookie: cookieHeader } : {})
+  }
+}
+
 const formatStat = (label: string, value: unknown) => {
   return typeof value === 'number' && Number.isFinite(value) ? `${label}：${value}` : ''
 }
@@ -143,11 +151,6 @@ const appendDescription = (result: ResolvedPost, message: string): ResolvedPost 
 type BilibiliCodecPreference = ResolverConfig['bilibili']['codec']
 
 const validCodecPreferences = new Set(['auto', 'av1', 'hevc', 'avc'])
-
-const normalizeNumber = (value: unknown, fallback: number) => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
 
 const normalizeCodecPreference = (value: unknown): BilibiliCodecPreference => {
   const codec = String(value || 'auto')
@@ -451,12 +454,51 @@ const expandShortUrl = async (url: string) => {
   }
 }
 
-const resolveBilibiliVideo = async (target: Extract<BilibiliTarget, { kind: 'video' }>, url: string, cookie: string): Promise<ResolverResult> => {
-  const headers: Record<string, string> = {
-    'User-Agent': bilibiliUserAgent,
-    Referer: 'https://www.bilibili.com/'
+const attachBilibiliPlayUrl = async (
+  base: ResolvedPost,
+  playUrl: string,
+  headers: Record<string, string>,
+  codec: BilibiliCodecPreference,
+  quality: number,
+  emptyReason: string,
+  extraDescription?: () => Promise<string | undefined>
+): Promise<ResolvedPost> => {
+  let playPayload: unknown
+  try {
+    playPayload = await fetchResolverJson(playUrl, { headers })
+  } catch (error) {
+    return fallbackFromMediaFailure(base, error, playUrl)
   }
-  if (cookie) headers.Cookie = cookie
+
+  const dash = selectBilibiliDash(playPayload, codec, quality)
+  const progressiveUrl = dash ? undefined : selectBilibiliDurl(playPayload)
+  if (!dash && !progressiveUrl) {
+    logResolverStage({
+      platform: 'bilibili',
+      stage: 'media',
+      ok: false,
+      reason: String(asObject(playPayload)?.message || emptyReason),
+      url: playUrl
+    })
+    return appendDescription(base, inaccessibleMessage(playPayload))
+  }
+
+  const videos: ResolverVideo[] = dash
+    ? [{ url: dash.videoUrl, ...(dash.audioUrl ? { audioUrl: dash.audioUrl } : {}) }]
+    : [{ url: progressiveUrl as string }]
+
+  const extraLine = extraDescription ? await extraDescription() : undefined
+  let resolved: ResolvedPost = {
+    ...base,
+    videos,
+    description: [base.description, extraLine].filter(Boolean).join('\n')
+  }
+  if (isPreviewOnlyPayload(playPayload)) resolved = appendDescription(resolved, previewOnlyMessage)
+  return resolved
+}
+
+const resolveBilibiliVideo = async (target: Extract<BilibiliTarget, { kind: 'video' }>, url: string, cookie: string): Promise<ResolverResult> => {
+  const headers = buildBilibiliHeaders(cookie)
 
   const viewUrl = target.bvid
     ? `${BILIBILI_VIDEO_INFO}?bvid=${encodeURIComponent(target.bvid)}`
@@ -470,6 +512,12 @@ const resolveBilibiliVideo = async (target: Extract<BilibiliTarget, { kind: 'vid
   if (!bvid) return result
 
   const requestedPage = target.page
+  const basePageUrl = result.pageUrl || url
+  const pageUrl = requestedPage > 1 && !/[?&]p=\d+/.test(basePageUrl)
+    ? `${basePageUrl}${basePageUrl.includes('?') ? '&' : '?'}p=${requestedPage}`
+    : basePageUrl
+  const pagedResult: ResolvedPost = { ...result, pageUrl }
+
   const pages = Array.isArray(data?.pages) ? data.pages : []
   const pageEntry = asObject(pages[requestedPage - 1])
   const cid = pageEntry?.cid ?? data?.cid
@@ -478,66 +526,29 @@ const resolveBilibiliVideo = async (target: Extract<BilibiliTarget, { kind: 'vid
   const bilibiliConfig = resolverConfig.bilibili
   const maxDuration = normalizeNumber(bilibiliConfig?.maxVideoDurationSeconds ?? resolverConfig.maxVideoDurationSeconds, 480)
   if (maxDuration > 0 && duration > maxDuration) {
-    return {
-      ...result,
-      description: [
-        result.description,
-        `视频时长 ${duration} 秒，超过当前下载上限 ${maxDuration} 秒，仅返回视频信息。`
-      ].filter(Boolean).join('\n')
-    }
+    return appendDescription(pagedResult, `视频时长 ${duration} 秒，超过当前下载上限 ${maxDuration} 秒，仅返回视频信息。`)
   }
-  if (!cid) return result
+  if (!cid) return pagedResult
 
-  const basePageUrl = result.pageUrl || url
-  const pageUrl = requestedPage > 1 && !/[?&]p=\d+/.test(basePageUrl)
-    ? `${basePageUrl}${basePageUrl.includes('?') ? '&' : '?'}p=${requestedPage}`
-    : basePageUrl
-  const mediaHeaders = {
-    ...headers,
-    Referer: pageUrl
-  }
+  const mediaHeaders = { ...headers, Referer: pageUrl }
   const quality = normalizeNumber(bilibiliConfig?.quality, 112)
   const codec = normalizeCodecPreference(bilibiliConfig?.codec)
   const playUrl = createBilibiliPlayUrl(bvid, String(cid), quality)
 
-  let playPayload: unknown
-  try {
-    playPayload = await fetchResolverJson(playUrl, { headers: mediaHeaders })
-  } catch (error) {
-    return fallbackFromMediaFailure(result, error, playUrl)
-  }
-
-  const dash = selectBilibiliDash(playPayload, codec, quality)
-  const progressiveUrl = dash ? undefined : selectBilibiliDurl(playPayload)
-  if (!dash && !progressiveUrl) {
-    logResolverStage({
-      platform: 'bilibili',
-      stage: 'media',
-      ok: false,
-      reason: String(asObject(playPayload)?.message || 'no playable stream'),
-      url: playUrl
-    })
-    return appendDescription(result, inaccessibleMessage(playPayload))
-  }
-
-  const videos: ResolverVideo[] = dash
-    ? [{ url: dash.videoUrl, ...(dash.audioUrl ? { audioUrl: dash.audioUrl } : {}) }]
-    : [{ url: progressiveUrl as string }]
-
-  const online = await fetchOnlineTotal(bvid, cid, mediaHeaders)
-  let resolved: ResolvedPost = {
-    ...result,
-    videos,
-    description: [result.description, online].filter(Boolean).join('\n')
-  }
-  if (isPreviewOnlyPayload(playPayload)) resolved = appendDescription(resolved, previewOnlyMessage)
-  return resolved
+  return attachBilibiliPlayUrl(
+    pagedResult,
+    playUrl,
+    mediaHeaders,
+    codec,
+    quality,
+    'no playable stream',
+    () => fetchOnlineTotal(bvid, cid, mediaHeaders)
+  )
 }
 
 type BangumiSeasonInfo = {
   season: Record<string, any>
   episode: Record<string, any> | undefined
-  episodes: Record<string, any>[]
 }
 
 const loadBangumiEpisode = async (epId: string, headers: Record<string, string>): Promise<BangumiSeasonInfo | undefined> => {
@@ -550,7 +561,7 @@ const loadBangumiEpisode = async (epId: string, headers: Record<string, string>)
     .map(item => asObject(item))
     .filter((item): item is Record<string, any> => Boolean(item))
   const episode = episodes.find(item => String(item.ep_id) === String(epId)) || episodes[0]
-  return { season, episode, episodes }
+  return { season, episode }
 }
 
 const resolveBilibiliBangumi = async (
@@ -558,11 +569,7 @@ const resolveBilibiliBangumi = async (
   url: string,
   cookie: string
 ): Promise<ResolverResult> => {
-  const headers: Record<string, string> = {
-    'User-Agent': bilibiliUserAgent,
-    Referer: 'https://www.bilibili.com/'
-  }
-  if (cookie) headers.Cookie = cookie
+  const headers = buildBilibiliHeaders(cookie)
 
   let epId = target.epId
   if (!epId && target.seasonId) {
@@ -639,33 +646,7 @@ const resolveBilibiliBangumi = async (
   const quality = normalizeNumber(bilibiliConfig?.quality, 112)
   const codec = normalizeCodecPreference(bilibiliConfig?.codec)
   const playUrl = createBilibiliBangumiPlayUrl(epId, String(cid), quality)
-  let playPayload: unknown
-  try {
-    playPayload = await fetchResolverJson(playUrl, { headers })
-  } catch (error) {
-    return fallbackFromMediaFailure(base, error, playUrl)
-  }
-
-  const dash = selectBilibiliDash(playPayload, codec, quality)
-  const progressiveUrl = dash ? undefined : selectBilibiliDurl(playPayload)
-  if (!dash && !progressiveUrl) {
-    logResolverStage({
-      platform: 'bilibili',
-      stage: 'media',
-      ok: false,
-      reason: String(asObject(playPayload)?.message || 'no playable bangumi stream'),
-      url: playUrl
-    })
-    return appendDescription(base, inaccessibleMessage(playPayload))
-  }
-
-  const resolved: ResolvedPost = {
-    ...base,
-    videos: dash
-      ? [{ url: dash.videoUrl, ...(dash.audioUrl ? { audioUrl: dash.audioUrl } : {}) }]
-      : [{ url: progressiveUrl as string }]
-  }
-  return isPreviewOnlyPayload(playPayload) ? appendDescription(resolved, previewOnlyMessage) : resolved
+  return attachBilibiliPlayUrl(base, playUrl, headers, codec, quality, 'no playable bangumi stream')
 }
 
 const resolveBilibiliLive = async (roomId: string): Promise<ResolverResult> => {
@@ -710,14 +691,6 @@ const resolveBilibiliLive = async (roomId: string): Promise<ResolverResult> => {
   }
 }
 
-const decodeHtmlEntities = (text: string) => text
-  .replace(/&nbsp;/gi, ' ')
-  .replace(/&lt;/gi, '<')
-  .replace(/&gt;/gi, '>')
-  .replace(/&quot;/gi, '"')
-  .replace(/&#39;/gi, "'")
-  .replace(/&amp;/gi, '&')
-
 const textFromNodes = (nodes: unknown): string => {
   if (!Array.isArray(nodes)) return ''
   let text = ''
@@ -746,11 +719,7 @@ const resolveBilibiliDynamic = async (dynamicId: string, cookie: string): Promis
   let payload: unknown
   try {
     payload = await fetchResolverJson(url.toString(), {
-      headers: {
-        'User-Agent': bilibiliUserAgent,
-        Referer: `https://t.bilibili.com/${dynamicId}`,
-        Cookie: cookieHeader
-      }
+      headers: buildBilibiliHeaders(cookie, `https://t.bilibili.com/${dynamicId}`)
     })
   } catch (error) {
     return failure(`动态接口请求失败：${error instanceof Error ? error.message : String(error)}`)
@@ -763,11 +732,16 @@ const resolveBilibiliDynamic = async (dynamicId: string, cookie: string): Promis
   const blocks: RichContentBlock[] = []
   const images: string[] = []
   let title = ''
+  let author: Record<string, any> | undefined
   for (const rawModule of Array.isArray(item.modules) ? item.modules : []) {
     const module = asObject(rawModule)
     if (!module) continue
     const moduleType = String(module.module_type || '')
 
+    if (moduleType === 'MODULE_TYPE_AUTHOR') {
+      author = asObject(module.module_author)
+      continue
+    }
     if (moduleType === 'MODULE_TYPE_TITLE') {
       const moduleTitle = asObject(module.module_title)
       if (typeof moduleTitle?.text === 'string') title = decodeHtmlEntities(moduleTitle.text)
@@ -822,10 +796,6 @@ const resolveBilibiliDynamic = async (dynamicId: string, cookie: string): Promis
 
   if (blocks.length === 0 && images.length === 0) return failure('动态内容为空')
 
-  const authorModule = (Array.isArray(item.modules) ? item.modules : [])
-    .map(rawModule => asObject(rawModule))
-    .find(module => module?.module_type === 'MODULE_TYPE_AUTHOR')
-  const author = asObject(authorModule?.module_author)
   const textBlocks = blocks.filter((block): block is { type: 'text', text: string } => block.type === 'text')
   return {
     platform: 'bilibili',
@@ -844,11 +814,7 @@ const resolveBilibiliDynamic = async (dynamicId: string, cookie: string): Promis
 }
 
 const resolveBilibiliArticle = async (cvid: string, cookie: string): Promise<ResolverResult> => {
-  const headers: Record<string, string> = {
-    'User-Agent': bilibiliUserAgent,
-    Referer: 'https://www.bilibili.com/'
-  }
-  if (cookie) headers.Cookie = cookie
+  const headers = buildBilibiliHeaders(cookie)
 
   let payload: unknown
   try {
@@ -892,12 +858,7 @@ const resolveBilibiliArticle = async (cvid: string, cookie: string): Promise<Res
 }
 
 export const resolveBilibili = async (url: string, cookie = ''): Promise<ResolverResult> => {
-  let finalUrl = url
-  try {
-    finalUrl = await expandShortUrl(url)
-  } catch {
-    finalUrl = url
-  }
+  const finalUrl = await expandShortUrl(url)
 
   const target = classifyBilibiliUrl(finalUrl)
   if (!target) {

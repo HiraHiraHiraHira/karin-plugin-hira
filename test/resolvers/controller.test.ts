@@ -44,16 +44,16 @@ describe('handleResolverMessage', () => {
     karinMocks.render.mockResolvedValue(Buffer.from('resolver-error-card').toString('base64'))
     const { resetResolverGuard } = await import('@/resolvers/controller')
     resetResolverGuard()
-    const { Config } = await import('@/config')
-    Config.resolver.kkkCompat = true
-    Config.resolver.platforms.bilibili = true
+    const { defaultConfig } = await import('@/config/defaults')
+    defaultConfig.resolver.kkkCompat = true
+    defaultConfig.resolver.platforms.bilibili = true
   })
 
   it('turns resolver exceptions such as ffmpeg failures into diagnostic card replies', async () => {
     resolverMocks.resolveBilibili.mockRejectedValueOnce(new Error('ffmpeg exited with code 1'))
     const { handleResolverMessage } = await import('@/resolvers/controller')
-    const { Config } = await import('@/config')
-    Config.resolver.kkkCompat = false
+    const { defaultConfig } = await import('@/config/defaults')
+    defaultConfig.resolver.kkkCompat = false
     const reply = vi.fn(async () => ({}))
     const e = {
       msg: 'https://www.bilibili.com/video/BV14A31eZEH8',
@@ -102,9 +102,9 @@ describe('handleResolverMessage', () => {
 
   it('passes disabled resolver platforms to the next handler without resolving', async () => {
     const { handleResolverMessage } = await import('@/resolvers/controller')
-    const { Config } = await import('@/config')
-    Config.resolver.kkkCompat = false
-    Config.resolver.platforms.bilibili = false
+    const { defaultConfig } = await import('@/config/defaults')
+    defaultConfig.resolver.kkkCompat = false
+    defaultConfig.resolver.platforms.bilibili = false
     const next = vi.fn(() => 'next-handler')
     const e = {
       msg: 'https://www.bilibili.com/video/BV14A31eZEH8',

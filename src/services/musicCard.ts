@@ -102,8 +102,9 @@ const recordFailure = (channel: MusicCardChannel, cause: string, ms: number, tit
   state.lastCause = trimmed
   const { failThreshold, cooldownSeconds } = card.breaker
   if (state.failures >= Math.max(1, failThreshold)) {
-    state.blockedUntil = now() + Math.max(10, cooldownSeconds) * 1000
-    logger.warn(`[Hira-卡片] 通道=${channel} 连续失败 ${state.failures} 次，熔断 ${cooldownSeconds}s`)
+    const effectiveCooldown = Math.max(10, cooldownSeconds)
+    state.blockedUntil = now() + effectiveCooldown * 1000
+    logger.warn(`[Hira-卡片] 通道=${channel} 连续失败 ${state.failures} 次，熔断 ${effectiveCooldown}s`)
   }
 }
 
@@ -127,32 +128,62 @@ const platformType = (source: MusicItem['source'], card: MusicCardConfig) => {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
-const platformSkipReason = (playable: MusicPlayable, card: MusicCardConfig) => {
-  if (!card.platform.enabled) return '通道已关闭'
-  if (!platformType(playable.item.source, card)) return `平台 ${playable.item.source} 无标准卡片 ID`
-  if (!String(playable.item.id ?? '').trim()) return '缺少歌曲 ID'
+type SkipCheck = { reason: string, quiet?: boolean }
+
+/**
+ * 原生音乐卡平台 ID 形状校验：协议端对不合法 ID 往往静默渲染空卡，需前置拦截。
+ */
+export const nativeMusicCard = (source: MusicItem['source'], id: string) => {
+  const cleanId = id?.trim()
+  if (!cleanId) return undefined
+  switch (source) {
+    case 'netease':
+      return /^\d+$/.test(cleanId) ? { platform: '163' as const, id: cleanId } : undefined
+    case 'qq':
+      return /^[0-9A-Za-z]{14}$/.test(cleanId) ? { platform: 'qq' as const, id: cleanId } : undefined
+    case 'kuwo':
+      return /^\d+$/.test(cleanId) ? { platform: 'kuwo' as const, id: cleanId } : undefined
+    case 'kugou':
+      // kugou 的 id 是 32 位音频 hash, 不是数字 id.
+      return /^[0-9a-fA-F]{32}$/.test(cleanId) ? { platform: 'kugou' as const, id: cleanId } : undefined
+    default:
+      return undefined
+  }
+}
+
+const platformSkipReason = (playable: MusicPlayable, card: MusicCardConfig): SkipCheck | undefined => {
+  if (!card.platform.enabled) return { reason: '通道已关闭', quiet: true }
+  if (!platformType(playable.item.source, card)) return { reason: `平台 ${playable.item.source} 无标准卡片 ID`, quiet: true }
+  const cleanId = String(playable.item.id ?? '').trim()
+  if (!cleanId) return { reason: '缺少歌曲 ID' }
+  // 网易云等平台要求严格 ID 形状（例如纯数字），提前拦截避免协议端渲染空卡
+  if (playable.item.source === 'netease' && !/^\d+$/.test(cleanId)) return { reason: '网易云歌曲 ID 非数字' }
   return undefined
 }
 
 /** 纯数字 ID 转成数字，其余保持字符串（协议端两种都收） */
 const toPlatformId = (id: string) => (/^\d+$/.test(id) ? Number(id) : id)
 
-const arkSkipReason = (playable: MusicPlayable, card: MusicCardConfig) => {
-  if (!card.ark.key.trim()) return '未配置 key'
-  if (!arkFormat(playable.item.source, card)) return `平台 ${playable.item.source} 未配置 format`
-  if (!playable.audioUrl) return '缺少音频直链'
-  if (!playable.item.coverUrl) return '缺少封面'
-  if (channelBlocked('ark', card)) return '熔断中'
+const arkSkipReason = (playable: MusicPlayable, card: MusicCardConfig): SkipCheck | undefined => {
+  if (!card.ark.key.trim()) return { reason: '未配置 key', quiet: true }
+  if (!arkFormat(playable.item.source, card)) return { reason: `平台 ${playable.item.source} 未配置 format` }
+  if (!playable.audioUrl) return { reason: '缺少音频直链' }
+  if (!playable.item.coverUrl) return { reason: '缺少封面' }
+  if (channelBlocked('ark', card)) return { reason: '熔断中' }
   return undefined
 }
 
-const oidbSkipReason = (playable: MusicPlayable, card: MusicCardConfig) => {
-  if (card.oidb?.enabled === false) return '通道已关闭'
-  if (!oidbSupportedSource(playable.item.source)) return `平台 ${playable.item.source} 不支持 OIDB 卡片`
-  if (!playable.audioUrl) return '缺少音频直链'
-  if (channelBlocked('oidb', card)) return '熔断中'
+const oidbSkipReason = (playable: MusicPlayable, card: MusicCardConfig): SkipCheck | undefined => {
+  if (card.oidb?.enabled === false) return { reason: '通道已关闭', quiet: true }
+  if (!oidbSupportedSource(playable.item.source)) return { reason: `平台 ${playable.item.source} 不支持 OIDB 卡片`, quiet: true }
+  if (!playable.audioUrl) return { reason: '缺少音频直链' }
+  if (channelBlocked('oidb', card)) return { reason: '熔断中' }
   return undefined
 }
+
+const musicSkipReason = (_playable: MusicPlayable, card: MusicCardConfig): SkipCheck | undefined => (
+  card.music.enabled ? undefined : { reason: '通道已关闭' }
+)
 
 const isArkCard = (value: unknown): value is Record<string, unknown> => (
   Boolean(value) &&
@@ -231,6 +262,16 @@ const sendMusicSegment = async (e: Message, playable: MusicPlayable, card: Music
   await e.reply(elements as ReplyPayload)
 }
 
+const channelHandlers: Record<MusicCardChannel, {
+  skip: (playable: MusicPlayable, card: MusicCardConfig) => SkipCheck | undefined
+  send: (e: Message, playable: MusicPlayable, card: MusicCardConfig) => Promise<void>
+}> = {
+  platform: { skip: platformSkipReason, send: sendPlatformCard },
+  oidb: { skip: oidbSkipReason, send: (e, playable) => sendOidbMusicCard(e, playable) },
+  ark: { skip: arkSkipReason, send: sendArkCard },
+  music: { skip: musicSkipReason, send: sendMusicSegment }
+}
+
 export const sendMusicCard = async (e: Message, playable: MusicPlayable) => {
   const card = cardConfig()
   const title = playable.item.title
@@ -249,44 +290,16 @@ export const sendMusicCard = async (e: Message, playable: MusicPlayable) => {
       continue
     }
 
-    if (channel === 'music' && !card.music.enabled) {
-      recordSkip('music', title, '通道已关闭')
+    const handler = channelHandlers[channel]
+    const skip = handler.skip(playable, card)
+    if (skip) {
+      recordSkip(channel, title, skip.reason, !skip.quiet)
       continue
-    }
-
-    if (channel === 'platform') {
-      const reason = platformSkipReason(playable, card)
-      if (reason) {
-        // 「平台无标准卡片 ID」是静态配置决定，不必每条都刷日志
-        recordSkip('platform', title, reason, reason !== '通道已关闭' && !reason.endsWith('无标准卡片 ID'))
-        continue
-      }
-    }
-
-    if (channel === 'ark') {
-      const reason = arkSkipReason(playable, card)
-      if (reason) {
-        // key 未配置是默认状态，不必每条都刷日志
-        recordSkip('ark', title, reason, reason !== '未配置 key')
-        continue
-      }
-    }
-
-    if (channel === 'oidb') {
-      const reason = oidbSkipReason(playable, card)
-      if (reason) {
-        // 「平台不支持 OIDB」是静态能力决定，不必每条都刷日志
-        recordSkip('oidb', title, reason, reason !== '通道已关闭' && !reason.endsWith('不支持 OIDB 卡片'))
-        continue
-      }
     }
 
     const start = now()
     try {
-      if (channel === 'platform') await sendPlatformCard(e, playable, card)
-      else if (channel === 'oidb') await sendOidbMusicCard(e, playable)
-      else if (channel === 'ark') await sendArkCard(e, playable, card)
-      else await sendMusicSegment(e, playable, card)
+      await handler.send(e, playable, card)
       recordSuccess(channel, now() - start, title)
       return
     } catch (error) {
@@ -309,7 +322,7 @@ export const cardStatusSnapshot = () => {
     order: cardChannelOrder(card),
     textFallback: card.textFallback,
     platformEnabled: card.platform.enabled,
-    platformTypes: card.platform.types,
+    platformTypes: structuredClone(card.platform.types),
     musicEnabled: card.music.enabled,
     arkConfigured: Boolean(card.ark.key.trim()),
     arkApiUrl: card.ark.apiUrl,
@@ -320,8 +333,8 @@ export const cardStatusSnapshot = () => {
     oidbBlocked: channelBlocked('oidb', card),
     oidbFailures: oidb.failures,
     oidbLastCause: oidb.lastCause,
-    breaker: card.breaker,
-    stats,
-    recent
+    breaker: structuredClone(card.breaker),
+    stats: structuredClone(stats),
+    recent: structuredClone(recent)
   }
 }

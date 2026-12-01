@@ -5,14 +5,14 @@ export const booleanText = {
   disabled: '已关闭'
 }
 
-export const configFiles: Array<{ key: ConfigFileKey; label: string; description: string }> = [
-  { key: 'app', label: '基础', description: '总开关与命令' },
-  { key: 'music', label: '点歌', description: '音乐源与 Cookie' },
-  { key: 'resolver', label: '多平台解析', description: 'B站、抖音与兜底接口' },
-  { key: 'runtime', label: '运行时', description: '缓存与媒体工具' },
-  { key: 'light', label: '轻量', description: '轻量命令 API' },
-  { key: 'translate', label: '翻译', description: '翻译接口' },
-  { key: 'ai', label: 'AI', description: '网页总结' }
+export const configFiles: Array<{ key: ConfigFileKey; label: string }> = [
+  { key: 'app', label: '基础' },
+  { key: 'music', label: '点歌' },
+  { key: 'resolver', label: '多平台解析' },
+  { key: 'runtime', label: '运行时' },
+  { key: 'light', label: '轻量' },
+  { key: 'translate', label: '翻译' },
+  { key: 'ai', label: 'AI' }
 ]
 
 export const musicSourceOptions: SelectOption[] = [

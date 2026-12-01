@@ -1,28 +1,16 @@
-import type { MusicSource } from './types'
-
-type CookieMusicSource = Extract<MusicSource, 'netease' | 'qq' | 'kuwo' | 'kugou' | 'bilibili'>
+import { parseMusicSource, type MusicSource } from './types'
 
 export type MusicCookieCommand =
-  | { type: 'submit', source: CookieMusicSource, cookie: string }
+  | { type: 'submit', source: MusicSource, cookie: string }
   | { type: 'help' }
   | { type: 'status' }
   | { type: 'none' }
-
-const sourceAliases: Array<[RegExp, CookieMusicSource]> = [
-  [/^(?:网易云?|163)$/i, 'netease'],
-  [/^(?:QQ|扣扣|qqmusic)$/i, 'qq'],
-  [/^酷我$/i, 'kuwo'],
-  [/^酷狗$/i, 'kugou'],
-  [/^(?:哔哩哔哩|哔哩|B站|bilibili)$/i, 'bilibili']
-]
-
-const parseSource = (value: string) => sourceAliases.find(([pattern]) => pattern.test(value))?.[1]
 
 /**
  * 老用法只有一段 Cookie(`#提交音乐ckMUSIC_U=...`), 按 Cookie 里的关键字段自动判平台.
  * 两段式(显式写平台)仍然支持, 且优先级更高.
  */
-export const detectMusicCookieSource = (cookie: string): CookieMusicSource | undefined => {
+export const detectMusicCookieSource = (cookie: string): MusicSource | undefined => {
   if (/(?:^|[;\s])MUSIC_U\s*=/i.test(cookie)) return 'netease'
   if (/(?:wxunionid|wxuin|psrf_qqunionid|psrf_qqopenid|qqmusic_key|qm_keyst)\s*=/i.test(cookie)) return 'qq'
   return undefined
@@ -51,7 +39,7 @@ export const parseMusicCookieCommand = (message: string): MusicCookieCommand => 
 
   // 两段式: 平台 + Cookie
   const explicit = body.match(/^(\S+)\s+([\s\S]+)$/)
-  const explicitSource = explicit ? parseSource(explicit[1]) : undefined
+  const explicitSource = explicit ? parseMusicSource(explicit[1]) : undefined
   if (explicit && explicitSource) {
     return { type: 'submit', source: explicitSource, cookie: explicit[2].trim() }
   }

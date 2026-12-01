@@ -80,6 +80,8 @@ const App = () => {
       try {
         await loginWithAuthKey(token)
         window.history.replaceState(null, '', normalizePath(window.location.pathname))
+      } catch {
+        // 无效或过期的 URL token 静默退回登录页，避免未捕获 Promise 拒绝。
       } finally {
         setState({
           authenticating: false,
@@ -88,7 +90,7 @@ const App = () => {
       }
     }
 
-    boot()
+    void boot()
   }, [setState])
 
   const handleLogin = useMemoizedFn((_event?: FormEvent) => {
@@ -99,12 +101,7 @@ const App = () => {
   })
 
   if (state.authenticating) {
-    return (
-      <Surface className="flex min-h-screen items-center justify-center gap-4">
-        <Spinner size="sm" aria-label="正在进入配置页" />
-        <Description>正在进入配置页</Description>
-      </Surface>
-    )
+    return <LoadingPanel label="正在进入配置页" />
   }
 
   if (!state.authenticated) {
@@ -132,7 +129,7 @@ const App = () => {
           )}
           size={56}
         >
-          <ConfigPanel device={state.device} variant="karin" />
+          <ConfigPanel device={state.device} />
         </ScrollShadow>
       </Surface>
     </Suspense>

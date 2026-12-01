@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import type { Message } from 'node-karin'
+import { describe, expect, it, vi } from 'vitest'
 
-import { buildOidbMusicPacket, oidbSupportedSource } from '@/services/musicOidb'
+import { buildOidbMusicPacket, oidbSupportedSource, sendOidbMusicCard } from '@/services/musicOidb'
 
 const readVarint = (buffer: Buffer, offset: number): [bigint, number] => {
   let result = 0n
@@ -113,5 +114,32 @@ describe('OIDB 音乐卡片', () => {
     expect(uint(fields, 10)).toBe(0n)
     expect(uint(fields, 11)).toBe(10001n)
     expect(text(message(fields, 5), 3)).toBe('com.netease.cloudmusic')
+  })
+
+  it('sendOidbMusicCard rejects API-level retcode failures and malformed hex payloads', async () => {
+    const playable = {
+      item: { id: '186016', source: 'netease' as const, title: '晴天', artists: ['周杰伦'], pageUrl: 'https://music.163.com/song?id=186016' },
+      audioUrl: 'https://example.com/a.mp3'
+    }
+    const makeEvent = (sendApi: ReturnType<typeof vi.fn>) => ({
+      isGroup: true,
+      contact: { scene: 'group', peer: '853065300' },
+      bot: { sendApi }
+    }) as unknown as Message
+
+    await expect(sendOidbMusicCard(makeEvent(vi.fn(async () => ({ retcode: 1200, status: 'failed' }))), playable))
+      .rejects.toThrow('send_packet 失败')
+
+    await expect(sendOidbMusicCard(makeEvent(vi.fn(async () => ({ result: 'not-valid-hex!' }))), playable))
+      .rejects.toThrow('合法十六进制')
+
+    // OneBot 11 / NapCat 外层信封：{ status: 'ok', retcode: 0, data: { result: '<hex>' } } 或空对象 data: {}
+    await expect(sendOidbMusicCard(makeEvent(vi.fn(async () => ({ status: 'ok', retcode: 0, data: { result: '1800' } }))), playable))
+      .resolves.toBeUndefined()
+    await expect(sendOidbMusicCard(makeEvent(vi.fn(async () => ({ status: 'ok', retcode: 0, data: {} }))), playable))
+      .resolves.toBeUndefined()
+    // 内层 OIDB retcode 非 0（protobuf field 3 = 1 -> 0x18 0x01）应正确抛出
+    await expect(sendOidbMusicCard(makeEvent(vi.fn(async () => ({ status: 'ok', retcode: 0, data: { result: '1801' } }))), playable))
+      .rejects.toThrow('OIDB 返回 retcode=1')
   })
 })

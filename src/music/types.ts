@@ -1,5 +1,31 @@
 export type MusicSource = 'netease' | 'qq' | 'kuwo' | 'kugou' | 'bilibili'
 
+export const MUSIC_SOURCE_LABELS: Record<MusicSource, string> = {
+  netease: '网易云',
+  qq: 'QQ音乐',
+  kuwo: '酷我',
+  kugou: '酷狗',
+  bilibili: '哔哩哔哩'
+}
+
+export const musicSourceLabel = (source?: MusicSource): string | undefined => (
+  source ? MUSIC_SOURCE_LABELS[source] : undefined
+)
+
+export const MUSIC_SOURCE_ALIASES: Array<[RegExp, MusicSource]> = [
+  [/^(?:网易云?|163)$/i, 'netease'],
+  [/^(?:QQ|扣扣|qqmusic)$/i, 'qq'],
+  [/^酷我$/i, 'kuwo'],
+  [/^酷狗$/i, 'kugou'],
+  [/^(?:哔哩哔哩|哔哩|B站|bilibili)$/i, 'bilibili']
+]
+
+export const parseMusicSource = (word?: string): MusicSource | undefined => {
+  if (!word) return undefined
+  const normalized = word.trim()
+  return MUSIC_SOURCE_ALIASES.find(([pattern]) => pattern.test(normalized))?.[1]
+}
+
 export type MusicSearchCommand = {
   type: 'search'
   keyword: string
@@ -84,4 +110,5 @@ export type MusicSessionMeta = {
   keyword: string
   source: MusicSource
   page: number
+  personalizedKind?: MusicPersonalizedKind
 }

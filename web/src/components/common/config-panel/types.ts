@@ -19,18 +19,8 @@ export type TextFieldOptions = {
   max?: number
   step?: number
   pattern?: string
-  error?: string
   format?: (value: unknown) => string | number
   parse?: (value: string) => unknown
-}
-
-export type NumberValidationRule = {
-  path: ConfigPath
-  label: string
-  min?: number
-  max?: number
-  disabled?: boolean
-  error?: string
 }
 
 export type DeviceLayout = 'desktop' | 'mobile'
@@ -44,47 +34,31 @@ export type ConfigFileKey =
   | 'translate'
   | 'ai'
 
-export type ConfigDescription = ReactNode | ConfigHelp
-
-export interface ConfigHelp {
-  description: ReactNode
-  desktopContent?: ReactNode
-  mobileContent?: ReactNode
-  extra?: ReactNode
-}
-
 export interface ConfigFieldRenderers {
   renderSwitch: (
     path: ConfigPath,
     label: string,
-    help?: ConfigDescription,
+    help?: ReactNode,
     disabled?: boolean
   ) => ReactNode
   renderTextField: (
     path: ConfigPath,
     label: string,
-    help: ConfigDescription,
+    help: ReactNode,
     options?: TextFieldOptions
   ) => ReactNode
   renderSelectField: (
     path: ConfigPath,
     label: string,
-    help: ConfigDescription,
+    help: ReactNode,
     options: SelectOption[],
     parser?: (value: string) => unknown,
-    disabled?: boolean
-  ) => ReactNode
-  renderCheckboxGroup: (
-    path: ConfigPath,
-    label: string,
-    help: ConfigDescription,
-    options: SelectOption[],
     disabled?: boolean
   ) => ReactNode
   renderListField: (
     path: ConfigPath,
     label: string,
-    help: ConfigDescription,
+    help: ReactNode,
     options?: { disabled?: boolean; placeholder?: string }
   ) => ReactNode
   renderPageHeader: (title: string, description: string) => ReactNode

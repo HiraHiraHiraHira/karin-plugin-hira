@@ -30,6 +30,7 @@ const numberRules: ValidationRule[] = [
 ]
 
 const bilibiliCodecs = ['auto', 'av1', 'hevc', 'avc']
+const bilibiliQualities = ['16', '32', '64', '80', '112', '116', '120']
 const douyinQualities = ['adapt', '540p', '720p', '1080p', '2k', '4k']
 const musicSources = ['netease', 'qq', 'kuwo', 'kugou', 'bilibili']
 
@@ -173,6 +174,7 @@ export const validateHiraConfig = (config: HiraConfig): string[] => {
     validateEnum(getPathValue(config, 'music.defaultSource'), 'music.defaultSource', musicSources),
     validateCardChannels(getPathValue(config, 'music.card.channels')),
     validatePlatformCardTypes(getPathValue(config, 'music.card.platform.types')),
+    validateEnum(getPathValue(config, 'resolver.bilibili.quality'), 'resolver.bilibili.quality', bilibiliQualities),
     validateEnum(getPathValue(config, 'resolver.bilibili.codec'), 'resolver.bilibili.codec', bilibiliCodecs),
     validateEnum(getPathValue(config, 'resolver.douyin.quality'), 'resolver.douyin.quality', douyinQualities),
     ...urlPaths.flatMap(rule => validateUrlPath(config, rule))

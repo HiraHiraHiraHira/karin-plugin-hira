@@ -10,11 +10,10 @@ export type MusicSessionListTarget = {
 }
 
 type Session = {
+  token: number
   items: MusicItem[]
   meta: MusicSessionMeta
   expiresAt: number
-  /** items[0] 对应的全局序号(1-based);翻页追加后保持跨页连续 */
-  startIndex: number
   lastSelected?: MusicItem
   /** 已发出、待撤回的列表消息(翻页会累加, 换歌/过期时整批撤回) */
   listMessages: MusicSessionListTarget[]
@@ -25,7 +24,7 @@ type StoreOptions = {
   getTtlMs?: () => number
   now?: () => number
   maxSessions?: number
-  /** 会话过期被清理时触发(同步触发,内部自行处理异步撤回) */
+  /** 会话过期或被淘汰时触发(同步触发,内部自行处理异步撤回) */
   onExpire?: (targets: MusicSessionListTarget[]) => void
 }
 
@@ -38,6 +37,7 @@ export class MusicSessionStore {
   private readonly maxSessions: number
   private readonly onExpire?: (targets: MusicSessionListTarget[]) => void
   private readonly sessions = new Map<string, Session>()
+  private nextToken = 1
 
   constructor(options: StoreOptions) {
     this.getTtlMs = options.getTtlMs ?? (() => options.ttlMs ?? 0)
@@ -52,14 +52,19 @@ export class MusicSessionStore {
   }
 
   set(key: string, items: MusicItem[], meta: MusicSessionMeta) {
+    const existing = this.sessions.get(key)
+    if (existing) this.expire(key, existing)
+
+    const token = this.nextToken++
     this.sessions.set(key, {
+      token,
       items: [...items],
       meta,
       expiresAt: this.now() + Math.max(0, this.getTtlMs()),
-      startIndex: 1,
       listMessages: []
     })
     this.evictOverflow()
+    return token
   }
 
   /**
@@ -69,22 +74,22 @@ export class MusicSessionStore {
   appendPage(key: string, items: MusicItem[], page: number) {
     const session = this.takeIfAlive(key)
     if (!session) return undefined
-    const startIndex = session.startIndex + session.items.length
+    const startIndex = session.items.length + 1
     session.items.push(...items)
     session.meta = { ...session.meta, page }
     session.expiresAt = this.now() + Math.max(0, this.getTtlMs())
-    return { startIndex, items }
+    return { startIndex, items, token: session.token }
   }
 
   get(key: string) {
     return this.takeIfAlive(key)
   }
 
-  /** 按全局序号(跨页连续)取歌,越界返回 undefined */
+  /** 按全局序号(1-based，跨页连续)取歌,越界返回 undefined */
   select(key: string, oneBasedIndex: number) {
     const session = this.takeIfAlive(key)
-    if (!session || oneBasedIndex < session.startIndex) return undefined
-    const item = session.items[oneBasedIndex - session.startIndex]
+    if (!session || oneBasedIndex < 1) return undefined
+    const item = session.items[oneBasedIndex - 1]
     if (!item) return undefined
     session.lastSelected = item
     return item
@@ -95,11 +100,13 @@ export class MusicSessionStore {
   }
 
   /** 记录刚发出的列表消息,用于换歌/过期时整批撤回(翻页会保留旧页的 id) */
-  addListMessage(key: string, target: MusicSessionListTarget) {
+  addListMessage(key: string, target: MusicSessionListTarget, expectedToken?: number) {
     const session = this.takeIfAlive(key)
-    if (!session) return
-    if (session.listMessages.some(item => item.messageId === target.messageId)) return
+    if (!session) return false
+    if (expectedToken !== undefined && session.token !== expectedToken) return false
+    if (session.listMessages.some(item => item.messageId === target.messageId)) return true
     session.listMessages.push(target)
+    return true
   }
 
   /** 取出本会话所有待撤回的列表消息并清空(每条只撤一次) */
@@ -138,13 +145,11 @@ export class MusicSessionStore {
 
   /**
    * 删除会话,列表消息可定位时触发一次过期回调.
-   * takeIfAlive 与 sweep 共用,保证两条路径的撤回语义一致.
+   * takeIfAlive、sweep、evictOverflow 与覆写共用,保证所有淘汰路径的撤回语义一致.
    */
   private expire(key: string, session: Session) {
     this.sessions.delete(key)
-    // 没有列表消息时无需撤回,直接丢弃会话
     if (session.listMessages.length === 0) return
-    // 提前置空,即便回调抛错后同对象再次进入 expire 也不会重复撤回
     const targets = session.listMessages
     session.listMessages = []
     try {
@@ -154,7 +159,7 @@ export class MusicSessionStore {
     }
   }
 
-  // 超过上限时先清扫过期条目，仍超限再按 expiresAt 最旧删掉多余条目
+  // 超过上限时先清扫过期条目，仍超限再按 expiresAt 最旧淘汰并撤回其列表卡
   private evictOverflow() {
     if (this.sessions.size <= this.maxSessions) return
     this.sweep()
@@ -164,6 +169,6 @@ export class MusicSessionStore {
     const oldest = [...this.sessions.entries()]
       .sort((a, b) => a[1].expiresAt - b[1].expiresAt)
       .slice(0, overflow)
-    for (const [key] of oldest) this.sessions.delete(key)
+    for (const [key, session] of oldest) this.expire(key, session)
   }
 }

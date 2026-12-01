@@ -1,18 +1,16 @@
 import dns from 'node:dns/promises'
 import net from 'node:net'
 
-import { readResponseBytes } from '@/services/http'
+import { DEFAULT_USER_AGENT, readResponseBytes } from '@/services/http'
 
 const maxRedirects = 5
 const maxPageBytes = 2 * 1024 * 1024
 const pageTimeoutMs = 20_000
-const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 const ipv4ToNumber = (address: string) => address.split('.').reduce((total, part) => total * 256 + Number(part), 0)
 
-const isBlockedIpv4 = (address: string) => {
-  const value = ipv4ToNumber(address)
-  const ranges: Array<[string, number]> = [
+const blockedIpv4Ranges: Array<[number, number]> = (
+  [
     ['0.0.0.0', 8],
     ['10.0.0.0', 8],
     ['100.64.0.0', 10],
@@ -27,11 +25,15 @@ const isBlockedIpv4 = (address: string) => {
     ['203.0.113.0', 24],
     ['224.0.0.0', 4],
     ['240.0.0.0', 4]
-  ]
-  return ranges.some(([base, prefix]) => {
-    const size = 2 ** (32 - prefix)
-    return value >= ipv4ToNumber(base) && value < ipv4ToNumber(base) + size
-  })
+  ] as Array<[string, number]>
+).map(([base, prefix]) => {
+  const start = ipv4ToNumber(base)
+  return [start, start + 2 ** (32 - prefix)]
+})
+
+const isBlockedIpv4 = (address: string) => {
+  const value = ipv4ToNumber(address)
+  return blockedIpv4Ranges.some(([start, end]) => value >= start && value < end)
 }
 
 const expandIpv6 = (address: string) => {
@@ -109,9 +111,10 @@ export const validatePublicUrl = async (input: string) => {
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '')
   validateHostname(hostname)
-  if (isBlockedAddress(hostname)) throw new Error('网页地址指向受限地址')
 
-  if (net.isIP(hostname) === 0) {
+  if (net.isIP(hostname) !== 0) {
+    if (isBlockedAddress(hostname)) throw new Error('网页地址指向受限地址')
+  } else {
     let records: Array<{ address: string }>
     try {
       records = await dns.lookup(hostname, { all: true, verbatim: true })
@@ -146,7 +149,7 @@ export const fetchPublicPageText = async (input: string) => {
     try {
       const response = await fetch(current, {
         redirect: 'manual',
-        headers: { 'User-Agent': userAgent },
+        headers: { 'User-Agent': DEFAULT_USER_AGENT },
         signal: controller.signal
       })
       if (isRedirect(response.status)) {

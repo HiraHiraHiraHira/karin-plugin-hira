@@ -9,3 +9,14 @@ replyPrefix: "Hira"
 
 # 状态命令
 statusCommand: "#Hira状态"
+
+# 上游更新提醒
+updateNotify:
+  # 是否开启定时检查并推送上游更新提醒
+  enabled: true
+  # 是否私聊通知所有主人
+  notifyMasters: true
+  # 额外推送的群号，逗号/空格/换行分隔
+  groupIds: ""
+  # 检查间隔，单位小时（1-168）
+  intervalHours: 6

@@ -1,3 +1,5 @@
+import https from 'node:https'
+
 import axios from 'axios'
 
 export type FetchJsonOptions = {
@@ -19,8 +21,19 @@ export type FetchJsonOptions = {
   retry?: boolean
 }
 
+export const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+
 const defaultRequestHeaders = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+  'User-Agent': DEFAULT_USER_AGENT
+}
+
+const insecureHttpsAgent = new https.Agent({ rejectUnauthorized: false })
+
+class RetryableHttpError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'RetryableHttpError'
+  }
 }
 
 const buildHeaders = (options: FetchJsonOptions) => ({
@@ -71,14 +84,16 @@ const headersFromAxios = (value: Record<string, unknown>) => {
   return headers
 }
 
-const requestViaProxy = async (url: string, options: FetchJsonOptions): Promise<Response> => {
+const requestViaAxios = async (url: string, options: FetchJsonOptions): Promise<Response> => {
+  const proxy = options.proxy?.trim()
   const response = await axios.request({
     url,
     method: options.method || 'GET',
     data: options.body,
     headers: buildHeaders(options),
     timeout: options.timeoutMs ?? 15_000,
-    proxy: toAxiosProxy(options.proxy!.trim()),
+    ...(proxy ? { proxy: toAxiosProxy(proxy) } : {}),
+    ...(options.insecure ? { httpsAgent: insecureHttpsAgent } : {}),
     responseType: 'arraybuffer',
     maxContentLength: options.maxBytes ?? -1,
     maxBodyLength: options.maxBytes ?? -1,
@@ -86,12 +101,13 @@ const requestViaProxy = async (url: string, options: FetchJsonOptions): Promise<
     signal: options.signal,
     validateStatus: () => true
   }).catch((error: unknown) => {
-    // 网络层失败统一包中文，保留原始英文细节；主动取消仍原样抛出
+    // 网络层失败统一包中文并标记为可重试，保留原始英文细节；主动取消仍原样抛出
     if (isAbortLike(error)) throw error
-    throw new Error(`网络请求失败：${errorMessage(error)}`)
+    throw new RetryableHttpError(`网络请求失败：${errorMessage(error)}`, { cause: error })
   })
 
   const data = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data || '')
+  // axios 的 maxContentLength 对 chunked 响应无效，这里按实际字节再兜一次。
   if (options.maxBytes !== undefined && data.byteLength > options.maxBytes) {
     throw new Error(`响应超过 ${options.maxBytes} 字节限制`)
   }
@@ -131,33 +147,7 @@ const fetchResponseOnce = async (url: string, options: FetchJsonOptions = {}): P
   if (options.insecure && options.proxy?.trim()) {
     throw new Error('insecure 请求不支持代理，请二选一')
   }
-  if (options.proxy?.trim()) return requestViaProxy(url, options)
-  if (options.insecure) {
-    const response = await axios.request({
-      url,
-      method: options.method || 'GET',
-      data: options.body,
-      headers: buildHeaders(options),
-      timeout: options.timeoutMs ?? 15_000,
-      responseType: 'arraybuffer',
-      maxContentLength: options.maxBytes ?? -1,
-      maxRedirects: options.maxRedirects ?? (options.redirect === 'manual' ? 0 : 5),
-      signal: options.signal,
-      validateStatus: () => true,
-      // eslint-disable-next-line @typescript-eslint/no-require-imports -- Node 内置 https，仅 insecure 路径使用
-      httpsAgent: new (require('node:https').Agent)({ rejectUnauthorized: false })
-    })
-    const data = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data || '')
-    // axios 的 maxContentLength 对 chunked 响应无效，这里按实际字节再兜一次。
-    if (options.maxBytes !== undefined && data.byteLength > options.maxBytes) {
-      throw new Error(`响应超过 ${options.maxBytes} 字节限制`)
-    }
-    return new Response(data, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: headersFromAxios(response.headers as Record<string, unknown>)
-    })
-  }
+  if (options.proxy?.trim() || options.insecure) return requestViaAxios(url, options)
 
   const timeoutMs = options.timeoutMs ?? 15_000
   const { signal, didTimeout, cleanup } = createAbortSignal(timeoutMs, options.signal)
@@ -171,9 +161,9 @@ const fetchResponseOnce = async (url: string, options: FetchJsonOptions = {}): P
       signal
     })
   } catch (error) {
-    if (didTimeout()) throw new Error(`请求超时（${timeoutMs} ms）`)
+    if (didTimeout()) throw new RetryableHttpError(`请求超时（${timeoutMs} ms）`, { cause: error })
     if (isAbortLike(error)) throw error
-    throw new Error(`网络请求失败：${errorMessage(error)}`)
+    throw new RetryableHttpError(`网络请求失败：${errorMessage(error)}`, { cause: error })
   } finally {
     cleanup()
   }
@@ -190,7 +180,6 @@ const httpRetryAttempts = 3
 
 const retryableStatus = (status: number) => status >= 500
 
-// TS 的 ES2022 lib 未声明 Promise.withResolvers, 这里只能用执行器形式.
 const sleepWithBackoff = (baseDelay: number, attempt: number) => {
   const ms = baseDelay * 2 ** attempt
   if (ms <= 0) return Promise.resolve()
@@ -199,14 +188,13 @@ const sleepWithBackoff = (baseDelay: number, attempt: number) => {
 
 /**
  * fetch 只把网络层失败抛成 TypeError/AbortError, 其余(如体积超限、insecure+proxy 冲突)都是
- * 确定性错误, 重试只会放大问题. axios 的失败带 code, 单独识别.
+ * 确定性错误, 重试只会放大问题. axios/fetch 包装后的瞬时故障统一通过 RetryableHttpError 标记.
  */
 const isRetryableNetworkError = (error: unknown) => {
+  if (error instanceof RetryableHttpError) return true
   if (!error || typeof error !== 'object') return false
   const { code, name } = error as { code?: unknown, name?: unknown }
   if (typeof code === 'string' && /^(?:ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNABORTED|UND_ERR_)/.test(code)) return true
-  // fetchResponseOnce 会把底层错误包装成中文文案，重试判断要能识别这两种包装
-  if (error instanceof Error && /^(?:网络请求失败：|请求超时（)/.test(error.message)) return true
   return name === 'TypeError' || name === 'AbortError' || name === 'FetchError'
 }
 
@@ -233,7 +221,7 @@ export const fetchResponse = async (url: string, options: FetchJsonOptions = {})
         // 丢弃本次响应体失败不影响重试
       }
     } catch (error) {
-      // 调用方主动取消时不重试; 内部超时(AbortError)按网络错误处理.
+      // 调用方主动取消时不重试; 内部超时与网络错误按瞬时故障处理.
       if (options.signal?.aborted || !isRetryableNetworkError(error) || attempt >= maxAttempts - 1) throw error
     }
     await sleepWithBackoff(delay, attempt)
@@ -293,10 +281,17 @@ const assertOk = (response: Response) => {
 
 const fetchResponseAndBytes = async (url: string, options: FetchJsonOptions = {}) => {
   const timeoutMs = options.timeoutMs ?? 15_000
+  // 把调用方原 signal 交给 fetchResponse，避免外层定时器抢先中止从而扼杀内层重试
+  const response = await fetchResponse(url, options)
+  try {
+    assertOk(response)
+  } catch (error) {
+    await response.body?.cancel().catch(() => undefined)
+    throw error
+  }
+
   const { signal, didTimeout, cleanup } = createAbortSignal(timeoutMs, options.signal)
   try {
-    const response = await fetchResponse(url, { ...options, signal })
-    assertOk(response)
     const bytes = await readResponseBytes(response, options.maxBytes, signal)
     return { response, bytes }
   } catch (error) {
@@ -334,14 +329,22 @@ export const resolveRedirectUrl = async (url: string, options: FetchJsonOptions 
       redirect: 'manual',
       maxRedirects: 0
     })
-    if (response.status < 300 || response.status >= 400) {
-      assertOk(response)
-      return current
-    }
+    try {
+      if (response.status < 300 || response.status >= 400) {
+        assertOk(response)
+        return current
+      }
 
-    const location = response.headers.get('location')
-    if (!location) throw new Error(`HTTP ${response.status} 重定向缺少 Location`)
-    current = new URL(location, current).toString()
+      const location = response.headers.get('location')
+      if (!location) throw new Error(`HTTP ${response.status} 重定向缺少 Location`)
+      const nextUrl = new URL(location, current)
+      if (!['http:', 'https:'].includes(nextUrl.protocol)) {
+        throw new Error(`重定向目标协议不受支持：${nextUrl.protocol}`)
+      }
+      current = nextUrl.toString()
+    } finally {
+      await response.body?.cancel().catch(() => undefined)
+    }
   }
 
   throw new Error('重定向次数超过限制')

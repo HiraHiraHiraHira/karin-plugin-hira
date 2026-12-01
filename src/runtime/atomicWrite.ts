@@ -2,8 +2,23 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /**
+ * 原子替换目标文件，兼容 Windows 上 renameSync 覆盖已存在文件偶发报 EEXIST / EPERM 的情况。
+ */
+export const replaceFileAtomicSync = (source: string, target: string) => {
+  try {
+    fs.renameSync(source, target)
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'EEXIST' || error.code === 'EPERM')) {
+      fs.rmSync(target, { force: true })
+      fs.renameSync(source, target)
+      return
+    }
+    throw error
+  }
+}
+
+/**
  * 原子写文件：先写同目录临时文件并 fsync，再 rename 替换目标文件。
- * 兼容 Windows 上 renameSync 覆盖已存在文件偶发报 EEXIST / EPERM 的情况。
  */
 export const atomicWriteFileSync = (file: string, content: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -17,16 +32,7 @@ export const atomicWriteFileSync = (file: string, content: string) => {
       fs.closeSync(descriptor)
     }
 
-    try {
-      fs.renameSync(temporaryFile, file)
-    } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && (error.code === 'EEXIST' || error.code === 'EPERM')) {
-        fs.rmSync(file, { force: true })
-        fs.renameSync(temporaryFile, file)
-      } else {
-        throw error
-      }
-    }
+    replaceFileAtomicSync(temporaryFile, file)
   } finally {
     fs.rmSync(temporaryFile, { force: true })
   }

@@ -2,11 +2,11 @@ import karin from 'node-karin'
 import type { Message } from 'node-karin'
 
 import { Config } from '@/config'
-import { createConfiguredCommandRegExp, isHiraAppEnabled } from '@/apps/runtime'
 import { Root } from '@/root'
 import { cleanupRuntimeTemp } from '@/runtime/temp'
 import { buildStatusCardHtml, logCardRenderFailure, renderCardImage } from '@/services/cardRender'
 import { replyText } from '@/services/message'
+import { createConfiguredCommandRegExp, isHiraAppEnabled } from '@/shared/appRuntime'
 
 export const statusReg = createConfiguredCommandRegExp(Config.app.statusCommand, ['hira\\s*状态', 'hi\\s*状态'])
 export const cleanupReg = /^#?(?:hira|hi)\s*清理垃圾$/i
@@ -16,14 +16,17 @@ type ReplyPayload = Parameters<Message['reply']>[0]
 const switchStatus = (enabled: boolean) => enabled ? 'ok' : 'off'
 const switchText = (enabled: boolean) => enabled ? '开启' : '关闭'
 
-export const statusText = () => [
+export const statusText = () => {
+  const { music, resolver, light, translate, ai, runtime } = Config
+  return [
     `${Root.pluginName} v${Root.pluginVersion}`,
-    `点歌：${Config.music.enabled ? '开启' : '关闭'}，默认源：${Config.music.defaultSource}`,
-    `多平台解析：${Config.resolver.enabled ? '开启' : '关闭'}，KKK兼容：${Config.resolver.kkkCompat ? '开启' : '关闭'}`,
-    `轻量命令：${Config.light.enabled ? '开启' : '关闭'}，翻译：${Config.translate.enabled ? '开启' : '关闭'}`,
-    `AI总结：${Config.ai.summaryEnabled ? '开启' : '关闭'}`,
-    `ffmpeg：${Config.runtime.ffmpegPath}`
+    `点歌：${switchText(music.enabled)}，默认源：${music.defaultSource}`,
+    `多平台解析：${switchText(resolver.enabled)}，KKK兼容：${switchText(resolver.kkkCompat)}`,
+    `轻量命令：${switchText(light.enabled)}，翻译：${switchText(translate.enabled)}`,
+    `AI总结：${switchText(ai.summaryEnabled)}`,
+    `ffmpeg：${runtime.ffmpegPath}`
   ].join('\n')
+}
 
 export const replyStatus = async (e: Message) => {
   try {
@@ -85,7 +88,7 @@ export const status = karin.command(statusReg, async (e, next) => {
 
 export const cleanup = karin.command(cleanupReg, async (e, next) => {
   if (!isHiraAppEnabled() || !e.isMaster) return next?.()
-  const result = cleanupRuntimeTemp()
+  const result = cleanupRuntimeTemp({ force: true })
   await replyText(e, `清理完成：删除 ${result.deletedFiles} 个文件，${result.deletedDirs} 个空目录`)
   return true
 }, {

@@ -19,7 +19,7 @@ describe('web config adapter', () => {
     })
   })
 
-  it('merges flat WebUI patches into existing config', () => {
+  it('merges flat dot-key patches into existing config', () => {
     expect(mergeConfigPatch(defaultConfig, {
       'app.replyPrefix': 'Hira',
       'music.pageSize': 8,
@@ -31,82 +31,23 @@ describe('web config adapter', () => {
     })
   })
 
-  it('merges Karin accordion form results back into nested config', () => {
-    expect(mergeConfigPatch(defaultConfig, {
-      hiraConfig: [
-        {
-          appEnabled: false,
-          appReplyPrefix: 'Hira',
-          appHelpCommand: '#Hira帮助',
-          appStatusCommand: '#Hira状态'
-        },
-        {
-          musicEnabled: true,
-          musicDefaultSource: 'qq',
-          musicPageSize: '6'
-        },
-        {
-          resolverKkkCompat: false,
-          resolverCommentsEnabled: false,
-          resolverMaxVideoDurationMinutes: '12',
-          resolverPlatformBilibili: false,
-          resolverPlatformDouyin: true,
-          resolverSendingContentForwardEnabled: false,
-          resolverSendingVideoFailureFallbackEnabled: false,
-          resolverMediaDedupeImages: false,
-          resolverMediaFilterLowQualityImages: false,
-          resolverMediaInlinePreviewCover: false,
-          resolverDiagnosticsStageLogsEnabled: false,
-          resolverDiagnosticsVerboseLogsEnabled: false,
-          resolverBilibiliMaxVideoDurationMinutes: '20',
-          resolverBilibiliQuality: '80',
-          resolverBilibiliCodec: 'avc',
-          resolverDouyinMaxVideoDurationMinutes: '15',
-          resolverDouyinQuality: '720p',
-          resolverCookiesDouyin: 'douyin-cookie',
-          resolverCookiesXiaohongshu: 'xhs-cookie',
-          resolverCookiesBilibili: 'bili-cookie'
-        }
-      ]
-    })).toMatchObject({
-      app: { enabled: false, replyPrefix: 'Hira' },
-      music: { defaultSource: 'qq', pageSize: '6' },
+  it('deep-merges nested partial config patches without dropping sibling keys', () => {
+    const merged = mergeConfigPatch(defaultConfig, {
       resolver: {
+        ...defaultConfig.resolver,
         kkkCompat: false,
-        commentsEnabled: false,
-        maxVideoDurationSeconds: 720,
-        platforms: {
-          bilibili: false,
-          douyin: true
-        },
-        sending: {
-          contentForwardEnabled: false,
-          videoFailureFallbackEnabled: false
-        },
-        media: {
-          dedupeImages: false,
-          filterLowQualityImages: false,
-          inlinePreviewCover: false
-        },
-        diagnostics: {
-          stageLogsEnabled: false,
-          verboseLogsEnabled: false
-        },
         bilibili: {
-          maxVideoDurationSeconds: 1200,
-          quality: '80',
+          ...defaultConfig.resolver.bilibili,
+          quality: 80,
           codec: 'avc'
-        },
-        douyin: {
-          maxVideoDurationSeconds: 900,
-          quality: '720p'
-        },
-        cookies: {
-          douyin: 'douyin-cookie',
-          xiaohongshu: 'xhs-cookie',
-          bilibili: 'bili-cookie'
         }
       }
     })
+
+    expect(merged.resolver.kkkCompat).toBe(false)
+    expect(merged.resolver.bilibili.quality).toBe(80)
+    expect(merged.resolver.bilibili.codec).toBe('avc')
+    expect(merged.resolver.bilibili.maxVideoDurationSeconds).toBe(defaultConfig.resolver.bilibili.maxVideoDurationSeconds)
+    expect(merged.app).toEqual(defaultConfig.app)
   })
 })

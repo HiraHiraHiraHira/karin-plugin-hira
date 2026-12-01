@@ -5,12 +5,10 @@
 
 import { useEffect, useMemo, useRef, type FormEvent, type Key } from 'react'
 import { Button, Description, Form, Spinner, Tabs, Tooltip, toast } from '@heroui/react'
-import { useMemoizedFn, useRequest, useSetState, useUpdateEffect } from 'ahooks'
-import gsap from 'gsap'
+import { useMemoizedFn, useRequest, useSetState } from 'ahooks'
 import { RotateCcw, Save } from 'lucide-react'
 import { getConfig, saveConfig } from '../../api/config'
 import type { ConfigType } from '../../types/config'
-import { fadeInFrom, fadeInTo, getAnimationDuration, getStaggerDelay } from '../../utils/animations'
 import ActiveConfigPage from './config-panel/pages/ActiveConfigPage'
 import { configFiles } from './config-panel/options'
 import { getLayoutClasses } from './config-panel/layout'
@@ -19,14 +17,11 @@ import { setValue } from './config-panel/utils'
 import { validateConfig } from './config-panel/validation'
 import type { ConfigFileKey, ConfigPath, DeviceLayout } from './config-panel/types'
 
-type ConfigPanelVariant = 'standalone' | 'karin'
-
 interface ConfigPanelProps {
   device?: DeviceLayout
-  variant?: ConfigPanelVariant
 }
 
-const ConfigPanel = ({ device = 'desktop', variant = 'standalone' }: ConfigPanelProps) => {
+const ConfigPanel = ({ device = 'desktop' }: ConfigPanelProps) => {
   const panelRef = useRef<HTMLDivElement>(null)
   const [state, setPanelState] = useSetState({
     config: null as ConfigType | null,
@@ -36,8 +31,9 @@ const ConfigPanel = ({ device = 'desktop', variant = 'standalone' }: ConfigPanel
   const { activeFile, config, savedSnapshot } = state
   const classes = useMemo(() => getLayoutClasses(device), [device])
   const controlSize = device === 'mobile' ? 'sm' : 'md'
+  const hasConfig = Boolean(config)
 
-  const { loading, run: fetchConfig } = useRequest(getConfig, {
+  const { loading, error: loadError, run: fetchConfig } = useRequest(getConfig, {
     onSuccess: (data) => {
       setPanelState({
         config: data,
@@ -109,6 +105,7 @@ const ConfigPanel = ({ device = 'desktop', variant = 'standalone' }: ConfigPanel
   })
 
   useEffect(() => {
+    if (!hasConfig) return
     const container = panelRef.current?.querySelector<HTMLElement>('[data-config-tabs-scroll="true"]')
     if (!container) return
 
@@ -133,37 +130,25 @@ const ConfigPanel = ({ device = 'desktop', variant = 'standalone' }: ConfigPanel
     return () => {
       container.removeEventListener('wheel', handleTabsWheel)
     }
-  }, [config])
+  }, [hasConfig])
 
-  const animateCurrentPanel = useMemoizedFn(() => {
-    if (!panelRef.current) return
-
-    gsap.fromTo(
-      panelRef.current.querySelectorAll('[data-config-section]'),
-      fadeInFrom,
-      {
-        ...fadeInTo,
-        duration: getAnimationDuration(0.35),
-        stagger: getStaggerDelay(0.03)
-      }
-    )
-  })
-
-  useEffect(() => {
-    if (!config || panelRef.current?.dataset.animated === 'true') return
-    if (panelRef.current) panelRef.current.dataset.animated = 'true'
-    animateCurrentPanel()
-  }, [config, animateCurrentPanel])
-
-  useUpdateEffect(() => {
-    animateCurrentPanel()
-  }, [activeFile])
-
-  if (loading || !config) {
+  if (loading && !config) {
     return (
       <div className={`${classes.root} ${classes.loading}`}>
         <Spinner size="sm" aria-label="正在读取配置" />
         <span>正在读取配置</span>
+      </div>
+    )
+  }
+
+  if (!config) {
+    return (
+      <div className={`${classes.root} ${classes.loading} flex-col`}>
+        <Description>{loadError?.message || '读取配置失败，请检查后端服务状态。'}</Description>
+        <Button size={controlSize} variant="secondary" onPress={handleReset}>
+          <RotateCcw size={16} aria-hidden="true" />
+          <span>重试</span>
+        </Button>
       </div>
     )
   }
@@ -206,14 +191,6 @@ const ConfigPanel = ({ device = 'desktop', variant = 'standalone' }: ConfigPanel
 
   return (
     <div ref={panelRef} className={classes.root}>
-      {variant === 'standalone' ? (
-        <div className={classes.header}>
-          <div className={classes.headerCopy}>
-            <h2 className="text-2xl font-bold">配置管理</h2>
-            <Description>直接读取并写回 Karin 插件配置文件，未展示字段会原样保留。</Description>
-          </div>
-        </div>
-      ) : null}
       <Form className={classes.form} onSubmit={handleFormSubmit}>
         <Tabs className="w-full min-w-0 max-w-full" selectedKey={activeFile} onSelectionChange={handleTabChange}>
           <Tabs.ListContainer
@@ -235,15 +212,15 @@ const ConfigPanel = ({ device = 'desktop', variant = 'standalone' }: ConfigPanel
 
         <div className="relative min-w-0 max-w-full">
           {actionControls}
-          <ActiveConfigPage
-            activeFile={activeFile}
-            classes={classes}
-            config={config}
-            device={device}
-            onApplyConfig={applyMigratedConfig}
-            renderers={renderers}
-            updateConfigValue={updateConfigValue}
-          />
+          <div key={activeFile}>
+            <ActiveConfigPage
+              activeFile={activeFile}
+              config={config}
+              device={device}
+              onApplyConfig={applyMigratedConfig}
+              renderers={renderers}
+            />
+          </div>
         </div>
       </Form>
     </div>

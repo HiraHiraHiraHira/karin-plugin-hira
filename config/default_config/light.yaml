@@ -10,7 +10,7 @@ catApis:
 buyerShowApis:
   - "https://api.suyanw.cn/api/tbmjx.php?return=json"
 
-# 累了 API，按顺序尝试
+# 累了 API，并发拉取并随机抽取
 tiredApis:
   - "https://imgapi.cn/cos2.php?return=jsonpro"
   - "https://imgapi.cn/cos.php?return=jsonpro"

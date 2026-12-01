@@ -645,9 +645,8 @@ describe('replyResolvedPost', () => {
   })
 
   it('skips rich comment forwards when resolver comments are disabled', async () => {
-    const resolver = Config.resolver
-    const original = resolver.commentsEnabled
-    resolver.commentsEnabled = false
+    const original = defaultConfig.resolver.commentsEnabled
+    defaultConfig.resolver.commentsEnabled = false
     const reply = vi.fn(async () => ({}))
     const sendForwardMsg = vi.fn(async () => ({ messageId: 'forward-message' }))
     const contact = { scene: 'group', peer: '887223378', name: '测试群' }
@@ -698,13 +697,12 @@ describe('replyResolvedPost', () => {
         summary: '查看完整图文'
       })
     )
-    resolver.commentsEnabled = original
+    defaultConfig.resolver.commentsEnabled = original
   })
 
   it('skips rich content forwards when content forwards are disabled', async () => {
-    const resolver = Config.resolver
-    const original = resolver.sending.contentForwardEnabled
-    resolver.sending.contentForwardEnabled = false
+    const original = defaultConfig.resolver.sending.contentForwardEnabled
+    defaultConfig.resolver.sending.contentForwardEnabled = false
     const reply = vi.fn(async () => ({}))
     const sendForwardMsg = vi.fn(async () => ({ messageId: 'forward-message' }))
     const contact = { scene: 'group', peer: '887223378', name: '测试群' }
@@ -745,7 +743,7 @@ describe('replyResolvedPost', () => {
       { type: 'image', file: `base64://${Buffer.from('music-card').toString('base64')}` }
     ])
     expect(sendForwardMsg).not.toHaveBeenCalled()
-    resolver.sending.contentForwardEnabled = original
+    defaultConfig.resolver.sending.contentForwardEnabled = original
   })
 
   it('sends Tieba rich posts with the shared preview card and fake forwards', async () => {
@@ -919,9 +917,8 @@ describe('replyResolvedPost', () => {
   })
 
   it('can suppress video failure fallback text from resolver sending settings', async () => {
-    const resolver = Config.resolver
-    const original = resolver.sending.videoFailureFallbackEnabled
-    resolver.sending.videoFailureFallbackEnabled = false
+    const original = defaultConfig.resolver.sending.videoFailureFallbackEnabled
+    defaultConfig.resolver.sending.videoFailureFallbackEnabled = false
     const reply = vi.fn(async (payload: unknown) => {
       if (typeof payload === 'object' && payload !== null && 'type' in payload && payload.type === 'video') {
         throw new Error('remote video expired')
@@ -943,7 +940,7 @@ describe('replyResolvedPost', () => {
 
     const calls = reply.mock.calls as unknown as Array<[unknown]>
     expect(calls.some(([payload]) => typeof payload === 'string' && payload.includes('视频发送失败'))).toBe(false)
-    resolver.sending.videoFailureFallbackEnabled = original
+    defaultConfig.resolver.sending.videoFailureFallbackEnabled = original
   })
 
   it('uploads local group videos as files when they exceed the message size limit', async () => {

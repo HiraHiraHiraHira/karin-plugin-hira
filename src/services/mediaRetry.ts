@@ -125,14 +125,28 @@ export const downloadImageToLocal = async (url: string) => {
     maxBytes: Config.runtime.maxVideoFileSizeBytes
   })
 
-  const size = fs.statSync(output).size
-  // 小于 1KB 基本是错误页/占位图, 重发也不会成功.
-  if (size < 1024) {
+  try {
+    const size = fs.statSync(output).size
+    // 小于 1KB 基本是错误页/占位图, 重发也不会成功.
+    if (size < 1024) {
+      throw new Error('图片内容过小')
+    }
+    fs.appendFileSync(output, crypto.randomBytes(5))
+    return output.replace(/\\/g, '/')
+  } catch (error) {
     fs.rmSync(output, { force: true })
-    throw new Error('图片内容过小')
+    throw error
   }
-  fs.appendFileSync(output, crypto.randomBytes(5))
-  return output.replace(/\\/g, '/')
+}
+
+const cleanupTempFiles = (files: string[]) => {
+  for (const file of files) {
+    try {
+      fs.rmSync(file, { force: true })
+    } catch {
+      // 忽略清理失败
+    }
+  }
 }
 
 /**
@@ -143,10 +157,13 @@ export const sendWithMediaRetry = async <P>(send: (payload: P) => Promise<unknow
   try {
     return await send(payload)
   } catch (firstError) {
+    const downloadedFiles: string[] = []
     try {
       const localized = await rewriteImageUrls(payload, async url => {
         try {
-          return await downloadImageToLocal(url)
+          const localPath = await downloadImageToLocal(url)
+          downloadedFiles.push(localPath)
+          return localPath
         } catch {
           return undefined
         }
@@ -154,6 +171,8 @@ export const sendWithMediaRetry = async <P>(send: (payload: P) => Promise<unknow
       if (localized.changed) return await send(localized.value as P)
     } catch {
       // 本地化失败就继续尝试轻量重试.
+    } finally {
+      cleanupTempFiles(downloadedFiles)
     }
 
     try {

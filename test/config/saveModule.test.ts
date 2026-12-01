@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import YAML from 'yaml'
 
 /**
@@ -13,10 +13,16 @@ import YAML from 'yaml'
  * 规则豁免：`HIRA_CONFIG_ROOT` 必须在 `@/config` 首次导入前落位，
  * 而该路径只能在运行时生成，因此用 `await import()` 而非静态 import。
  */
+const originalConfigRoot = process.env.HIRA_CONFIG_ROOT
 const isolatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hira-save-module-'))
 
 beforeAll(() => {
   process.env.HIRA_CONFIG_ROOT = isolatedRoot
+})
+
+afterAll(() => {
+  fs.rmSync(isolatedRoot, { recursive: true, force: true })
+  if (originalConfigRoot !== undefined) process.env.HIRA_CONFIG_ROOT = originalConfigRoot
 })
 
 describe('saveConfigModule', () => {
@@ -55,7 +61,7 @@ describe('saveConfigModule', () => {
   })
 
   it('leaves the shared vitest config dir untouched', () => {
-    const sharedDir = path.join(os.tmpdir(), 'karin-plugin-hira-vitest-config')
+    const sharedDir = originalConfigRoot || path.join(os.tmpdir(), 'karin-plugin-hira-vitest-config')
     expect(fs.existsSync(path.join(sharedDir, 'music.yaml'))).toBe(false)
   })
 })

@@ -1,31 +1,50 @@
-import type { MusicCommand, MusicSource } from './types'
+import { notSwitchCommandSource } from '@/switches/commandParser'
 
-const sourceAliases: Array<[RegExp, MusicSource]> = [
-  [/^(?:网易云?|163)$/i, 'netease'],
-  [/^(?:QQ|扣扣|qqmusic)$/i, 'qq'],
-  [/^酷我$/i, 'kuwo'],
-  [/^酷狗$/i, 'kugou'],
-  [/^(?:哔哩哔哩|哔哩|B站|bilibili)$/i, 'bilibili']
-]
+import { parseMusicSource, type MusicCommand } from './types'
 
-const sourceWords = ['网易云?', 'QQ', 'qq', '扣扣', '酷我', '酷狗', '哔哩哔哩', '哔哩', 'B站', 'bilibili']
+const sourceWords = ['网易云?', '163', 'QQ', 'qq', 'qqmusic', '扣扣', '酷我', '酷狗', '哔哩哔哩', '哔哩', 'B站', 'bilibili']
 const actionWords = ['点歌', '点播音乐', '点播', '播放', '放一首', '放首', '来一首', '来首']
+const personalizedWords = ['每日推荐', '每日30首', '日推', '个性电台', '我的收藏', '我喜欢的歌']
 const bilibiliUrlPattern = /https?:\/\/[^\s"'<>]*(?:bilibili\.com|b23\.tv|bili2233\.cn)[^\s"'<>]*/i
-const musicCookieCommandPattern = /^#?(?:(?:点歌|音乐)(?:ck|cookie)(?:检查|状态)|提交(?:音乐|点歌)(?:ck|cookie)(?:\s|$))/i
 
-const normalizeSource = (word?: string): MusicSource | undefined => {
-  if (!word) return undefined
-  const normalized = word.trim()
-  return sourceAliases.find(([pattern]) => pattern.test(normalized))?.[1]
-}
+const sourcePattern = sourceWords.join('|')
+const actionPattern = actionWords.join('|')
+const personalizedPatternText = personalizedWords.join('|')
+const commandPrefix = `#?(?:多选)?(?:${sourcePattern})?(?:多选)?`
+const cookieCommand = '#?(?:(?:点歌|音乐)(?:ck|cookie)(?:检查|状态)|提交(?:音乐|点歌)(?:ck|cookie))'
+
+/**
+ * 命令门禁与解析器共享同一套词表，避免 `apps/music.ts` 与 `commandParser.ts` 各自维护导致漂移。
+ */
+export const musicReg = new RegExp(
+  `^${notSwitchCommandSource}` +
+  `(?!${cookieCommand})` +
+  `(${commandPrefix}(?:${actionPattern})\\s*[\\s\\S]*` +
+  `|#?(?:听|播放)?[1-9]\\d*` +
+  '|#?下一页' +
+  '|#?歌词\\s*(?:[1-9]\\d*)?' +
+  '|#?(?:高清)?语音\\s*(?:[1-9]\\d*)?' +
+  '|#?下载音乐\\s*(?:[1-9]\\d*)?' +
+  '|#?音乐\\s+https?:\\/\\/[^\\s]+' +
+  `|${commandPrefix}(?:${personalizedPatternText})\\s*\\d*)$`,
+  'i'
+)
+
+export const musicCookieReg = new RegExp(`^${cookieCommand}[\\s\\S]*$`, 'i')
+
+const musicCookieCommandPattern = new RegExp(`^${cookieCommand}`, 'i')
+const personalizedPattern = new RegExp(
+  `^(?:多选)?(?:${sourcePattern})?(?:多选)?(${personalizedPatternText})\\s*(\\d+)?$`,
+  'i'
+)
+const searchPattern = new RegExp(`^(多选)?(${sourcePattern})?(多选)?(?:${actionPattern})\\s*([\\s\\S]*)$`, 'i')
 
 const stripHash = (msg: string) => msg.trim().replace(/^#/, '').trim()
 
-/** 允许在命令前写音乐源, 与搜索命令保持一致的写法(`#QQ每日推荐`). */
-const withOptionalSource = (body: string) =>
-  new RegExp(`^(?:多选)?(?:${sourceWords.join('|')})?(?:多选)?(?:${body})$`, 'i')
-
-const personalizedPattern = withOptionalSource('(每日推荐|每日30首|日推|个性电台|我的收藏|我喜欢的歌)\\s*(\\d+)?')
+/** 裸数字消息在无点歌会话时应放行给其他插件，避免误吞群聊里的普通数字。 */
+export const shouldDeferSelection = (message: string, hasSession: boolean) => (
+  /^\s*[1-9]\d*\s*$/.test(message) && !hasSession
+)
 
 export const parseMusicCommand = (message: string): MusicCommand => {
   const msg = message.trim()
@@ -73,16 +92,14 @@ export const parseMusicCommand = (message: string): MusicCommand => {
   // `来首歌` / `放首歌` 会被搜索正则当成关键词 "歌", 必须先拦成随机推歌.
   if (/^(?:来一首|来首|放一首|放首)歌$/.test(clean)) return { type: 'random' }
 
-  const sourcePattern = sourceWords.join('|')
-  const actionPattern = actionWords.join('|')
   // 关键词允许为空: `#点歌` 空关键词由控制器回用法说明(小飞原始行为).
-  const search = clean.match(new RegExp(`^(多选)?(${sourcePattern})?(多选)?(?:${actionPattern})\\s*([\\s\\S]*)$`, 'i'))
+  const search = clean.match(searchPattern)
   if (!search) return { type: 'none' }
 
   return {
     type: 'search',
     keyword: search[4]?.trim() ?? '',
-    source: normalizeSource(search[2]),
+    source: parseMusicSource(search[2]),
     listMode: Boolean(search[1] || search[3])
   }
 }

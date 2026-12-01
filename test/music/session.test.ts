@@ -175,5 +175,21 @@ describe('MusicSessionStore', () => {
     // 无列表消息也应被清理,否则 Map 仍会随用户数增长
     expect(store.get('group:1')).toBeUndefined()
   })
+
+  it('triggers onExpire when evicting overflow sessions and rejects stale list-message tokens', () => {
+    const expired: MusicSessionListTarget[][] = []
+    let now = 1000
+    const store = new MusicSessionStore({ ttlMs: 10_000, now: () => now, maxSessions: 1, onExpire: (targets) => { expired.push(targets) } })
+
+    const token1 = store.set('group:1', [item('a')], { keyword: '晴天', source: 'netease', page: 1 })
+    store.addListMessage('group:1', { contact: { scene: 'group', peer: 'g1', name: '群' }, selfId: 'bot', messageId: 'm1' }, token1)
+
+    now += 1
+    const token2 = store.set('group:2', [item('b')], { keyword: '花海', source: 'netease', page: 1 })
+    expect(expired).toHaveLength(1)
+    expect(expired[0].map(target => target.messageId)).toEqual(['m1'])
+    expect(store.addListMessage('group:2', { contact: { scene: 'group', peer: 'g2', name: '群' }, selfId: 'bot', messageId: 'stale' }, token1)).toBe(false)
+    expect(store.addListMessage('group:2', { contact: { scene: 'group', peer: 'g2', name: '群' }, selfId: 'bot', messageId: 'fresh' }, token2)).toBe(true)
+  })
 })
 

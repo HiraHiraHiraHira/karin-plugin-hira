@@ -1,5 +1,5 @@
-import type { CustomNodeElement, Message, SendElement } from 'node-karin'
-import { segment } from 'node-karin'
+import type { CustomNodeElement, Elements, Message, SendElement } from 'node-karin'
+import { common, logger, segment } from 'node-karin'
 
 import { dedupeImageUrls, dedupeRichContentBlocks, type ImageDedupeOptions } from '@/resolvers/media'
 import type { ResolvedPost, ResolverPlatform, RichCommentBlock, RichContentBlock } from '@/resolvers/types'
@@ -112,4 +112,34 @@ export const sendResolverForward = async (
     }),
     nodes
   )
+}
+
+/**
+ * 通用合并转发：适配器不支持或群聊拒收时记录日志并自动回退到 fallback。
+ */
+export const sendForwardOrFallback = async (
+  e: Message,
+  messages: Elements[][],
+  options: {
+    title: string
+    prompt: string
+    newsText?: string
+    fallback: () => Promise<unknown>
+  }
+) => {
+  if (canSendResolverForward(e)) {
+    const identity = resolveEventForwardIdentity(e, options.title)
+    try {
+      await e.bot.sendForwardMsg(e.contact, common.makeForward(messages, identity.id, identity.name), {
+        source: options.title,
+        summary: options.prompt,
+        prompt: options.prompt,
+        news: [{ text: options.newsText ?? '点击查看完整内容' }]
+      })
+      return
+    } catch (error) {
+      logger.warn(`[karin-plugin-hira] 合并转发失败（${options.title}），已退回直发: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  await options.fallback()
 }

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import YAML from 'yaml'
 
 /**
@@ -13,6 +13,10 @@ const isolatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hira-migration-'))
 
 beforeAll(() => {
   process.env.HIRA_CONFIG_ROOT = isolatedRoot
+})
+
+afterAll(() => {
+  fs.rmSync(isolatedRoot, { recursive: true, force: true })
 })
 
 const writeModule = (name: string, value: Record<string, unknown>) => {

@@ -1,11 +1,28 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
 import { describe, expect, it } from 'vitest'
+import YAML from 'yaml'
 
 import { defaultConfig } from '@/config/defaults'
 import { validateHiraConfig } from '@/config/validation'
+import type { HiraConfig } from '@/types/config'
 
 describe('Hira config validation', () => {
   it('accepts the default config', () => {
     expect(validateHiraConfig(defaultConfig)).toEqual([])
+  })
+
+  it('ships default_config/*.yaml files that pass schema validation verbatim', () => {
+    const dir = path.resolve(process.cwd(), 'config', 'default_config')
+    const loaded = Object.fromEntries(
+      (Object.keys(defaultConfig) as Array<keyof HiraConfig>).map((name) => [
+        name,
+        YAML.parse(fs.readFileSync(path.join(dir, `${name}.yaml`), 'utf8'))
+      ])
+    ) as HiraConfig
+
+    expect(validateHiraConfig(loaded)).toEqual([])
   })
 
   it('rejects invalid numeric ranges and enum values', () => {

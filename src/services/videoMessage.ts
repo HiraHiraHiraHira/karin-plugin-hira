@@ -170,43 +170,45 @@ export const prepareResolverVideo = async (video: ResolverVideo, options?: { ref
   const audio = await audioTrackOrDefault(video.audioUrl?.trim(), options?.referer)
   const remote = isRemoteMedia(sourceUrl)
 
-  if (!remote) {
-    if (!audio.file) return sourceUrl
-    const merged = await tryFfmpeg({
-      format: 'merge',
-      videoInput: sourceUrl,
-      audioInput: audio.file,
-      output: createTempFilePath('video', 'mp4')
-    })
-    if (audio.owned) safeRemoveTemp(audio.file)
-    return merged || sourceUrl
-  }
-
-  let videoFile = await downloadResolverMedia(sourceUrl, videoExtension(sourceUrl), options?.referer)
-  if (audio.file) {
-    const merged = await tryFfmpeg({
-      format: 'merge',
-      videoInput: videoFile,
-      audioInput: audio.file,
-      output: createTempFilePath('video', 'mp4')
-    })
-    if (audio.owned) safeRemoveTemp(audio.file)
-    if (merged) {
-      safeRemoveTemp(videoFile)
-      videoFile = merged
+  try {
+    if (!remote) {
+      if (!audio.file) return sourceUrl
+      const merged = await tryFfmpeg({
+        format: 'merge',
+        videoInput: sourceUrl,
+        audioInput: audio.file,
+        output: createTempFilePath('video', 'mp4')
+      })
+      return merged || sourceUrl
     }
-  }
 
-  const remuxed = await tryFfmpeg({
-    format: 'qq-video',
-    input: videoFile,
-    output: createTempFilePath('video', 'mp4')
-  })
-  if (remuxed) {
-    safeRemoveTemp(videoFile)
-    return remuxed
+    let videoFile = await downloadResolverMedia(sourceUrl, videoExtension(sourceUrl), options?.referer)
+    if (audio.file) {
+      const merged = await tryFfmpeg({
+        format: 'merge',
+        videoInput: videoFile,
+        audioInput: audio.file,
+        output: createTempFilePath('video', 'mp4')
+      })
+      if (merged) {
+        safeRemoveTemp(videoFile)
+        videoFile = merged
+      }
+    }
+
+    const remuxed = await tryFfmpeg({
+      format: 'qq-video',
+      input: videoFile,
+      output: createTempFilePath('video', 'mp4')
+    })
+    if (remuxed) {
+      safeRemoveTemp(videoFile)
+      return remuxed
+    }
+    return videoFile
+  } finally {
+    if (audio.owned) safeRemoveTemp(audio.file)
   }
-  return videoFile
 }
 
 type ReplyTextFn = (e: Message, text: string, options?: ReplyHelperOptions) => Promise<void>
@@ -225,7 +227,7 @@ const uploadVideoFile = async (e: Message, file: string, replyText: ReplyTextFn,
   try {
     await e.bot.uploadFile(e.contact, file, filenameFromPath(file))
   } catch (error) {
-    await replyText(e, `上传群文件失败：${errorText(error) || '未知错误'}\n可以调低 B站下载画质或缩短下载上限后重试。`)
+    await replyText(e, `上传群文件失败：${errorText(error) || '未知错误'}\n可以调低下载画质或缩短下载上限后重试。`)
   }
 }
 

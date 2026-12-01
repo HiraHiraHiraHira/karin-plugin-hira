@@ -1,7 +1,7 @@
 import karin, { type Message } from 'node-karin'
 
-import { isHiraAppEnabled } from '@/apps/runtime'
 import { replyPlainText, replyText } from '@/services/message'
+import { groupIdOf, isAdminOrMaster, isGroupMessage, isHiraAppEnabled } from '@/shared/appRuntime'
 
 import { parseSwitchCommand, switchCommandReg } from '@/switches/commandParser'
 import { moduleById } from '@/switches/modules'
@@ -19,25 +19,6 @@ type Resource = {
   remote: boolean
 }
 
-const senderRole = (e: Message) => {
-  const role = (e as Message & { sender?: { role?: string } }).sender?.role
-  return role === 'owner' || role === 'admin' ? role : undefined
-}
-
-/** 群聊：群主/群管/机器人主人；私聊：只认主人 */
-const canOperate = (e: Message) => Boolean(e.isMaster || e.isAdmin || senderRole(e))
-
-const isGroupMessage = (e: Message) => Boolean((e as Message & { isGroup?: boolean }).isGroup)
-
-const groupIdOf = (e: Message) => {
-  const ctx = e as Message & { groupId?: string, contact?: { peer?: string } }
-  return ctx.groupId ?? ctx.contact?.peer ?? ''
-}
-
-/**
- * 解析这条消息要操作哪个群。
- * 群聊里默认就是当前群；带了 `#群<号>` 时只有主人能指到别的群，避免群管改到不相关的群。
- */
 const resolveResource = (e: Message, groupIdFromCommand?: string): Resource | { error: string } => {
   const inGroup = isGroupMessage(e)
   const currentGroupId = inGroup ? groupIdOf(e) : ''
@@ -82,7 +63,7 @@ export const switchHandler = async (e: Message, next?: () => unknown) => {
   const command = parseSwitchCommand(e.msg)
   if (command.type === 'none') return next?.()
 
-  if (!canOperate(e)) {
+  if (!isAdminOrMaster(e)) {
     await replyText(e, '只有群主、管理员或机器人主人能改开关。')
     return true
   }
@@ -112,7 +93,7 @@ export const switchHandler = async (e: Message, next?: () => unknown) => {
   if (command.type === 'all') {
     const changed = setAllModules(selfId, groupId, command.enabled, e.userId)
     const text = !changed
-      ? `${scope}已经是全部开启状态了，没改`
+      ? `${scope}已经是全部${command.enabled ? '开启' : '关闭'}状态了，没改`
       : `${scope}已${command.enabled ? '开启' : '关闭'}全部功能`
     await replyPlainText(e, text)
     return true

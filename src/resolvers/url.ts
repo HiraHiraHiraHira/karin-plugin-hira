@@ -1,3 +1,5 @@
+import { asRecord, parseJsonObjectFrom } from './utils'
+
 const trailingPunctuation = /[，。！？、；;,.!?]+$/
 // 中文标点区间、汉字区间与全角符号区间：URL token 一旦被中文正文粘上，从这里开始都不属于链接。
 const cjkBoundary = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
@@ -36,51 +38,13 @@ const stripTrackingCredentials = (url: string) => {
   }
 }
 
-const parseJsonObjectFrom = (text: string, start: number) => {
-  const open = text.indexOf('{', start)
-  if (open < 0) return undefined
-
-  let depth = 0
-  let inString = false
-  let escaped = false
-  for (let index = open; index < text.length; index++) {
-    const char = text[index]
-    if (inString) {
-      if (escaped) {
-        escaped = false
-      } else if (char === '\\') {
-        escaped = true
-      } else if (char === '"') {
-        inString = false
-      }
-      continue
-    }
-
-    if (char === '"') {
-      inString = true
-      continue
-    }
-    if (char === '{') depth++
-    if (char === '}') depth--
-    if (depth === 0) {
-      try {
-        return JSON.parse(text.slice(open, index + 1)) as Record<string, any>
-      } catch {
-        return undefined
-      }
-    }
-  }
-
-  return undefined
-}
-
 const stringField = (value: unknown) => typeof value === 'string' && value ? value : undefined
 
 export const extractShareCardMeta = (message: string): ShareCardMeta | undefined => {
   const marker = message.indexOf('[json:')
   const root = parseJsonObjectFrom(message, marker >= 0 ? marker + '[json:'.length : 0)
-  const news = root?.meta?.news
-  if (!news || typeof news !== 'object') return undefined
+  const news = asRecord(asRecord(root?.meta)?.news)
+  if (!news) return undefined
 
   const jumpUrl = stringField(news.jumpUrl || news.url)
   const meta: ShareCardMeta = {

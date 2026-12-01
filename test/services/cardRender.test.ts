@@ -17,18 +17,18 @@ import {
 } from '@/services/cardRender'
 
 describe('cardRender', () => {
-  it('renders cards through a reusable react template document', () => {
+  it('renders cards through a reusable static html template document', () => {
     const html = renderTemplateHtml({
       hero: 'TEST',
       eyebrow: 'TEMPLATE.SYSTEM',
       title: '模板测试',
-      subtitle: 'React 渲染层',
+      subtitle: '静态模板渲染层',
       watermark: 'SPEC',
       body: '<section data-testid="body">ok</section>'
     })
 
     expect(html).toContain('<!doctype html>')
-    expect(html).toContain('data-template-engine="react-static"')
+    expect(html).toContain('data-template-engine="html-static"')
     expect(html).toContain('hira-render-shell')
     expect(html).toContain('TEMPLATE.SYSTEM')
     expect(html).toContain('模板测试')
@@ -483,10 +483,21 @@ describe('cardRender', () => {
     expect(render).toHaveBeenCalledTimes(2)
   })
 
-  it('writes card html into Karin html cache like kkk render output', () => {
-    const file = writeCardHtmlFile('<main id="container">ok</main>', 'help')
+  it('writes card html into Karin html cache and prunes stale files beyond the retention limit', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const cardName = `prune-check-${process.pid}`
+    let lastFile = ''
+    for (let index = 0; index < 24; index++) {
+      lastFile = writeCardHtmlFile(`<main id="container">card-${index}</main>`, cardName)
+    }
 
-    expect(file.replace(/\\/g, '/')).toContain('/temp/html/karin-plugin-hira/card-help/')
-    expect(file).toMatch(/\.html$/)
+    expect(lastFile.replace(/\\/g, '/')).toContain(`/temp/html/karin-plugin-hira/card-${cardName}/`)
+    expect(lastFile).toMatch(/\.html$/)
+    const dir = path.dirname(lastFile)
+    const remaining = fs.readdirSync(dir).filter(entry => entry.endsWith('.html'))
+    expect(remaining.length).toBeLessThanOrEqual(20)
+    expect(fs.existsSync(lastFile)).toBe(true)
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 })

@@ -1,33 +1,25 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Button,
   Card,
-  Checkbox,
   Description,
   FieldError,
   Input,
   Label,
   ListBox,
-  Popover,
   Select,
   Switch,
-  TextField,
-  Tooltip
+  TextField
 } from '@heroui/react'
-import { Info } from 'lucide-react'
 import type { ConfigPanelLayoutClasses } from '../../../styles/desktopConfigPanel'
-import { getDisabledTooltip } from '../../../config/disabledRules'
 import type { ConfigType } from '../../../types/config'
 import { booleanText } from './options'
 import type {
-  ConfigDescription,
   ConfigFieldRenderers,
-  ConfigHelp,
   ConfigPath,
   DeviceLayout,
   SelectOption
 } from './types'
-import { getValue, includesValue, isConfigHelp, toNumber, toPathKey } from './utils'
+import { getValue, toNumber, toPathKey } from './utils'
 
 interface CreateConfigFieldRenderersArgs {
   config: ConfigType
@@ -37,6 +29,55 @@ interface CreateConfigFieldRenderersArgs {
   updateConfigValue: (path: ConfigPath, value: unknown) => void
 }
 
+const parseListLines = (text: string) => text
+  .split(/\r?\n/)
+  .map((item) => item.trim())
+  .filter(Boolean)
+
+const arraysEqual = (left: string[], right: string[]) => (
+  left.length === right.length && left.every((item, index) => item === right[index])
+)
+
+interface ListTextAreaProps {
+  name: string
+  values: string[]
+  disabled: boolean
+  placeholder: string
+  hasError: boolean
+  onChangeValues: (values: string[]) => void
+}
+
+const ListTextArea = ({ name, values, disabled, placeholder, hasError, onChangeValues }: ListTextAreaProps) => {
+  const [draft, setDraft] = useState(() => values.join('\n'))
+
+  useEffect(() => {
+    if (!arraysEqual(parseListLines(draft), values)) {
+      setDraft(values.join('\n'))
+    }
+  }, [values])
+
+  return (
+    <textarea
+      className={`min-h-28 w-full resize-y rounded-large border bg-default-50 px-3 py-2 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        hasError ? 'border-danger focus:border-danger' : 'border-default-200 focus:border-primary'
+      }`}
+      disabled={disabled}
+      name={name}
+      placeholder={placeholder}
+      value={draft}
+      onChange={(event) => {
+        const nextText = event.currentTarget.value
+        setDraft(nextText)
+        onChangeValues(parseListLines(nextText))
+      }}
+      onBlur={() => {
+        const cleaned = parseListLines(draft).join('\n')
+        if (cleaned !== draft) setDraft(cleaned)
+      }}
+    />
+  )
+}
+
 export const createConfigFieldRenderers = ({
   config,
   device,
@@ -44,81 +85,12 @@ export const createConfigFieldRenderers = ({
   validationErrors,
   updateConfigValue
 }: CreateConfigFieldRenderersArgs): ConfigFieldRenderers => {
-  const renderHelp = (help: ConfigDescription) => {
-    const normalizedHelp: ConfigHelp = isConfigHelp(help) ? help : { description: help }
-    const tooltipContent = device === 'mobile'
-      ? normalizedHelp.mobileContent ?? normalizedHelp.desktopContent
-      : normalizedHelp.desktopContent
-
-    return (
-      <Description className="flex items-center gap-2">
-        <span>{normalizedHelp.description}</span>
-        {tooltipContent ? (
-          <Tooltip delay={0}>
-            <Tooltip.Trigger aria-label="查看详细说明">
-              <Button isIconOnly size="sm" variant="tertiary">
-                <Info className="size-4" aria-hidden="true" />
-              </Button>
-            </Tooltip.Trigger>
-            <Tooltip.Content showArrow placement={device === 'mobile' ? 'bottom' : 'top'}>
-              <Tooltip.Arrow />
-              <div className="max-w-72">{tooltipContent}</div>
-            </Tooltip.Content>
-          </Tooltip>
-        ) : null}
-        {normalizedHelp.extra}
-      </Description>
-    )
-  }
-
-  const wrapWithDisabledTooltip = (element: ReactNode, path: ConfigPath, disabled: boolean) => {
-    if (!disabled) return element
-
-    const tooltipMessage = getDisabledTooltip(config, path)
-    if (!tooltipMessage) return element
-
-    if (device === 'mobile') {
-      return (
-        <Popover>
-          <Popover.Trigger className="w-full cursor-not-allowed">
-            {element}
-          </Popover.Trigger>
-          <Popover.Content placement="bottom">
-            <Popover.Dialog>
-              <Popover.Arrow />
-              <div className="max-w-72 text-sm">{tooltipMessage}</div>
-            </Popover.Dialog>
-          </Popover.Content>
-        </Popover>
-      )
-    }
-
-    return (
-      <Tooltip delay={0}>
-        <Tooltip.Trigger className="w-full cursor-not-allowed">
-          {element}
-        </Tooltip.Trigger>
-        <Tooltip.Content showArrow placement="top">
-          <Tooltip.Arrow />
-          <div className="max-w-72">{tooltipMessage}</div>
-        </Tooltip.Content>
-      </Tooltip>
-    )
-  }
-
-  const toggleArrayValue = (path: ConfigPath, value: string, selected: boolean) => {
-    const currentValues = getValue<string[]>(config, path, [])
-    const nextValues = selected
-      ? Array.from(new Set([...currentValues, value]))
-      : currentValues.filter((item) => item !== value)
-
-    updateConfigValue(path, nextValues)
-  }
+  const renderHelp = (help: ReactNode) => <Description>{help}</Description>
 
   const renderSwitch: ConfigFieldRenderers['renderSwitch'] = (path, label, help, disabled = false) => {
     const selected = getValue<boolean>(config, path, false)
 
-    const switchElement = (
+    return (
       <Switch
         isDisabled={disabled}
         isSelected={selected}
@@ -133,18 +105,19 @@ export const createConfigFieldRenderers = ({
         </Switch.Content>
       </Switch>
     )
-
-    return wrapWithDisabledTooltip(switchElement, path, disabled)
   }
 
   const renderTextField: ConfigFieldRenderers['renderTextField'] = (path, label, help, options) => {
     const type = options?.type || 'text'
-    const rawValue = getValue(config, path, type === 'number' ? options?.fallback ?? 0 : '')
-    const value = String(options?.format ? options.format(rawValue) : rawValue)
+    const storedValue = getValue<unknown>(config, path, undefined)
+    const displayValue = storedValue === undefined
+      ? (type === 'number' ? options?.fallback ?? 0 : '')
+      : (options?.format ? options.format(storedValue) : storedValue)
+    const value = String(displayValue)
     const error = validationErrors[toPathKey(path)]
     const disabled = options?.disabled ?? false
 
-    const fieldElement = (
+    return (
       <TextField
         fullWidth
         isInvalid={Boolean(error)}
@@ -172,43 +145,36 @@ export const createConfigFieldRenderers = ({
         {error ? <FieldError>{error}</FieldError> : renderHelp(help)}
       </TextField>
     )
-
-    return wrapWithDisabledTooltip(fieldElement, path, disabled)
   }
 
   const renderListField: ConfigFieldRenderers['renderListField'] = (path, label, help, options) => {
     const values = getValue<string[]>(config, path, [])
-    const value = Array.isArray(values) ? values.join('\n') : ''
+    const normalizedValues = Array.isArray(values) ? values : []
     const disabled = options?.disabled ?? false
+    const pathKey = toPathKey(path)
+    const error = validationErrors[pathKey]
 
-    const fieldElement = (
+    return (
       <div className={classes.field}>
         <Label className="font-semibold">{label}</Label>
-        <textarea
-          className="min-h-28 w-full resize-y rounded-large border border-default-200 bg-default-50 px-3 py-2 text-sm outline-none transition-colors focus:border-primary disabled:cursor-not-allowed disabled:opacity-50"
+        <ListTextArea
+          key={pathKey}
+          name={pathKey}
+          values={normalizedValues}
           disabled={disabled}
-          name={path.join('.')}
           placeholder={options?.placeholder || label}
-          value={value}
-          onChange={(event) => {
-            const nextValues = event.currentTarget.value
-              .split(/\r?\n/)
-              .map((item) => item.trim())
-              .filter(Boolean)
-            updateConfigValue(path, nextValues)
-          }}
+          hasError={Boolean(error)}
+          onChangeValues={(nextValues) => updateConfigValue(path, nextValues)}
         />
-        {renderHelp(help)}
+        {error ? <Description className="text-danger">{error}</Description> : renderHelp(help)}
       </div>
     )
-
-    return wrapWithDisabledTooltip(fieldElement, path, disabled)
   }
 
   const renderSelectField = (
     path: ConfigPath,
     label: string,
-    help: ConfigDescription,
+    help: ReactNode,
     options: SelectOption[],
     parser: (value: string) => unknown = (value) => value,
     disabled = false
@@ -216,7 +182,7 @@ export const createConfigFieldRenderers = ({
     const value = String(getValue(config, path, options[0]?.value || ''))
     const disabledKeys = options.filter((item) => item.disabled).map((item) => item.value)
 
-    const selectElement = (
+    return (
       <Select
         disabledKeys={disabledKeys}
         fullWidth
@@ -251,55 +217,12 @@ export const createConfigFieldRenderers = ({
         </Select.Popover>
       </Select>
     )
-
-    return wrapWithDisabledTooltip(selectElement, path, disabled)
-  }
-
-  const renderCheckboxGroup: ConfigFieldRenderers['renderCheckboxGroup'] = (
-    path,
-    label,
-    help,
-    options,
-    disabled = false
-  ) => {
-    const values = getValue<string[]>(config, path, [])
-
-    const groupElement = (
-      <div className={classes.field}>
-        <Label className="font-semibold">{label}</Label>
-        {renderHelp(help)}
-        <div className={classes.choiceGrid}>
-          {options.map((item) => {
-            const selected = includesValue(values, item.value)
-            return (
-              <Checkbox
-                key={item.value}
-                isDisabled={disabled}
-                isSelected={selected}
-                onChange={(isSelected) => toggleArrayValue(path, item.value, isSelected)}
-              >
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                <Checkbox.Content>
-                  <Label>{item.label}</Label>
-                  {item.description ? <Description>{item.description}</Description> : null}
-                </Checkbox.Content>
-              </Checkbox>
-            )
-          })}
-        </div>
-      </div>
-    )
-
-    return wrapWithDisabledTooltip(groupElement, path, disabled)
   }
 
   return {
     renderSwitch,
     renderTextField,
     renderSelectField,
-    renderCheckboxGroup,
     renderListField,
     renderPageHeader: (title, description) => (
       <div className={`mb-6 ${device === 'mobile' ? 'pr-36' : ''}`} data-config-section>

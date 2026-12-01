@@ -1,5 +1,5 @@
 import type { HiraConfig } from '@/types/config'
-import { defaultBilibiliAppKey, defaultBilibiliAppSecret } from '@/music/providers/bilibili'
+import { defaultBilibiliAppKey, defaultBilibiliAppSecret } from '@/shared/constants'
 
 export const defaultConfig: HiraConfig = {
   app: {

@@ -18,23 +18,15 @@ const fallbackConfigDir = path.join(karinPathBase, Root.pluginName, 'config')
 // 测试可以指向空目录，避免读到 Karin 运行目录里的真实插件配置。
 const configRootDir = process.env.HIRA_CONFIG_ROOT?.trim() || fallbackConfigDir
 const defaultConfigDir = path.join(Root.pluginPath, 'config', 'default_config')
-const clone = <T>(value: T): T => {
-  if (Array.isArray(value)) return value.map(item => clone(item)) as T
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, clone(item)])
-    ) as T
-  }
-  return value
-}
+const clone = <T>(value: T): T => structuredClone(value)
 
 type ConfigCacheEntry = {
   mtimeMs: number
   size: number
-  parsed: Record<string, unknown>
+  resolved: HiraConfig[ConfigName]
 }
 
-/** 按文件 mtimeMs + size 缓存已解析的 YAML，命中时跳过读盘和解析，改文件后立即失效 */
+/** 按文件 mtimeMs + size 缓存合并/迁移/裁剪后的配置，命中时直接 clone 返回，改文件后立即失效 */
 const configCache = new Map<ConfigName, ConfigCacheEntry>()
 
 const merge = <T extends Record<string, unknown>>(base: T, override: Partial<T>): T => {
@@ -93,7 +85,7 @@ const readConfig = <T extends ConfigName>(name: T): HiraConfig[T] => {
     const file = path.join(configRootDir, `${name}.yaml`)
     if (!fs.existsSync(file)) {
       configCache.delete(name)
-      return fallback
+      return clone(fallback)
     }
 
     let stat: fs.Stats | undefined
@@ -105,16 +97,17 @@ const readConfig = <T extends ConfigName>(name: T): HiraConfig[T] => {
 
     const cached = stat ? configCache.get(name) : undefined
     if (stat && cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      // 命中缓存：直接用缓存的解析结果 merge，merge 内部会 clone，保证每次返回全新对象
-      return migrateLegacyDefaults(name, merge(fallback as Record<string, unknown>, cached.parsed) as HiraConfig[T])
+      return clone(cached.resolved) as HiraConfig[T]
     }
 
     const parsed = requireFileSync(file, { force: true }) as Record<string, unknown>
-    if (stat) configCache.set(name, { mtimeMs: stat.mtimeMs, size: stat.size, parsed })
-    return migrateLegacyDefaults(name, merge(fallback as Record<string, unknown>, parsed) as HiraConfig[T])
+    const merged = merge(fallback as Record<string, unknown>, parsed) as HiraConfig[T]
+    const resolved = conformToDefaults(fallback, migrateLegacyDefaults(name, merged))
+    if (stat) configCache.set(name, { mtimeMs: stat.mtimeMs, size: stat.size, resolved })
+    return clone(resolved)
   } catch (error) {
     logger.warn(`[karin-plugin-hira] 读取配置 ${name}.yaml 失败，使用默认配置: ${error}`)
-    return fallback
+    return clone(fallback)
   }
 }
 
@@ -122,6 +115,7 @@ const writeConfig = <T extends ConfigName>(name: T, value: HiraConfig[T]) => {
   const file = path.join(configRootDir, `${name}.yaml`)
   const normalized = clone(value)
   atomicWriteFileSync(file, YAML.stringify(normalized))
+  configCache.delete(name)
 }
 
 export const readAllConfig = (): HiraConfig => ({
@@ -179,7 +173,7 @@ export const updateMusicCookie = (source: MusicSource, cookie: string) => {
       [source]: cookie
     }
   }
-  writeConfig('music', next)
+  saveConfigModule('music', next)
 }
 
 export const Config: HiraConfig = {

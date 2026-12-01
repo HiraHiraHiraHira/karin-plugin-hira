@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 // 群开关文件写到 test-output 下，避免污染真实 @karinjs 目录
 const testBase = vi.hoisted(() => `${process.cwd()}/test-output/.tmp-group-switches-${process.pid}-${Date.now()}`)
@@ -15,6 +15,8 @@ const reset = () => {
 }
 
 describe('群级功能开关存储', () => {
+  afterAll(reset)
+
   it('默认全部开启，关闭后能读回', async () => {
     reset()
     const store = await import('@/switches/store')
@@ -155,5 +157,52 @@ describe('群级功能开关存储', () => {
 
     store.applySwitchChanges('1000', '555', [{ moduleId: 'light:fun', enabled: true }])
     expect(store.isModuleEnabled('1000', '555', 'light:cat')).toBe(true)
+  })
+
+  it('可以独立关闭与重新开启翻译和 AI 总结', async () => {
+    reset()
+    const store = await import('@/switches/store')
+
+    for (const moduleId of ['translate', 'summary']) {
+      expect(store.applySwitchChanges('1000', '555', [{ moduleId, enabled: false }])).toEqual([
+        { moduleId, enabled: false }
+      ])
+      expect(store.isModuleEnabled('1000', '555', moduleId)).toBe(false)
+      const item = store.snapshotGroupSwitches('1000', '555').find(entry => entry.id === moduleId)
+      expect(item?.enabled).toBe(false)
+      expect(item?.mutedBy).toBeUndefined()
+
+      store.applySwitchChanges('1000', '555', [{ moduleId, enabled: true }])
+      expect(store.isModuleEnabled('1000', '555', moduleId)).toBe(true)
+    }
+  })
+
+  it('关顶层父模块会递归清理孙级残留记录', async () => {
+    reset()
+    const store = await import('@/switches/store')
+
+    store.applySwitchChanges('1000', '555', [{ moduleId: 'light:cat', enabled: false }])
+    store.applySwitchChanges('1000', '555', [{ moduleId: 'light', enabled: false }])
+    store.applySwitchChanges('1000', '555', [{ moduleId: 'light', enabled: true }])
+
+    expect(store.isModuleEnabled('1000', '555', 'light:cat')).toBe(true)
+  })
+
+  it('全部关闭会关闭所有根模块与子模块且幂等', async () => {
+    reset()
+    const store = await import('@/switches/store')
+
+    expect(store.setAllModules('1000', '555', false, '42')).toBe(true)
+    expect(store.setAllModules('1000', '555', false, '42')).toBe(false)
+
+    const snapshot = store.snapshotGroupSwitches('1000', '555')
+    expect(snapshot.every(item => !item.enabled)).toBe(true)
+    expect(store.isModuleEnabled('1000', '555', 'resolve')).toBe(false)
+    expect(store.isModuleEnabled('1000', '555', 'light')).toBe(false)
+    expect(store.isModuleEnabled('1000', '555', 'translate')).toBe(false)
+    expect(store.isModuleEnabled('1000', '555', 'summary')).toBe(false)
+
+    expect(store.setAllModules('1000', '555', true, '42')).toBe(true)
+    expect(store.setAllModules('1000', '555', true, '42')).toBe(false)
   })
 })

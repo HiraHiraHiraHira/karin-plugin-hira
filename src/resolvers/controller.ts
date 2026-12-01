@@ -1,15 +1,14 @@
 import type { Message } from 'node-karin'
 
-import { isGroupModuleEnabled, isHiraAppEnabled } from '@/apps/runtime'
 import { Config } from '@/config'
 import { replyResolvedPost } from '@/services/message'
+import { isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
 
 import { resolveBilibili } from './bilibili'
 import { resolveDouyin } from './douyin'
 import { resolveGeneral } from './general'
-import { shouldSkipForKkkCompat } from './kkkCompat'
 import { resolveKuaishou } from './kuaishou'
-import { matchResolver } from './matcher'
+import { matchResolver, shouldSkipForKkkCompat } from './matcher'
 import { logResolverStage } from './resolverLog'
 import { resolveTieba } from './tieba'
 import type { ResolvedPost, ResolverResult } from './types'
@@ -160,15 +159,16 @@ export const handleResolverMessage = async (e: Message, next?: () => unknown) =>
           ok: false,
           reason: error instanceof Error ? error.message : String(error)
         }))
+        .then(resolved => {
+          if (!('ok' in resolved)) setCachedResult(cacheKey, resolved, Date.now())
+          return resolved
+        })
         .finally(() => {
           inFlightResolves.delete(cacheKey)
         })
       inFlightResolves.set(cacheKey, pending)
     }
     result = await pending
-    if (!('ok' in result)) {
-      setCachedResult(cacheKey, result, Date.now())
-    }
   }
 
   logResolverStage({

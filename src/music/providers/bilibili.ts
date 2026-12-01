@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto'
 
 import type { MusicItem, MusicPlayable, MusicProvider } from '@/music/types'
 import { fetchJson } from '@/services/http'
+import { defaultBilibiliAppKey, defaultBilibiliAppSecret } from '@/shared/constants'
 
 import { normalizeDuration, providerError } from './helpers'
+
+export { defaultBilibiliAppKey, defaultBilibiliAppSecret }
 
 type BilibiliProviderOptions = {
   cookie?: string
@@ -76,14 +79,6 @@ const bilibiliAppHeaders = {
   'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 12; MI 9 Build/SKQ1.211230.001)'
 }
 
-/**
- * B站 Android 客户端的公开 appkey/secret（小飞等插件写死在源码里的就是这一对）。
- * 内置为默认值，装上就能用；要换成自己的写 music.bilibili.appKey/appSecret 或
- * HIRA_BILIBILI_APP_KEY / HIRA_BILIBILI_APP_SECRET 即可覆盖。
- */
-export const defaultBilibiliAppKey = '1d8b6e7d45233436'
-export const defaultBilibiliAppSecret = '560c52ccd288fed045859ed18bffd973'
-
 const bilibiliMirrorHost = 'https://upos-sz-mirrorhw.bilivideo.com/'
 const ipHostPattern = /^https?:\/\/\d+\.\d+\.\d+\.\d+\//
 
@@ -94,8 +89,11 @@ const ipHostPattern = /^https?:\/\/\d+\.\d+\.\d+\.\d+\//
 export const toPlayableBilibiliUrl = (url: string, backups: string[] = []) => {
   if (!url) return url
   const ipUrl = [url, ...backups].find(item => item && ipHostPattern.test(item))
-  return (ipUrl ?? url).replace(ipHostPattern, bilibiliMirrorHost)
+  return (ipUrl ?? url).replace(/^https?:\/\/\d+\.\d+\.\d+\.\d+\/\/?/, bilibiliMirrorHost)
 }
+
+/** 兼容既有导出：单链 IP 镜像替换 */
+export const normalizeBilibiliAudioUrl = (url: string) => toPlayableBilibiliUrl(url)
 
 const stripHtml = (value: string | undefined) => (value ?? '').replace(/<[^>]+>/g, '').trim()
 
@@ -146,10 +144,6 @@ const getItemBvid = (item: BilibiliAppSearchItem) => {
   return item.share?.video?.bvid || extractBvFromText(item.param) || extractBvFromText(item.uri)
 }
 
-/** 部分 CDN 回源返回纯 IP 主机头, QQ 语音/播放器无法直连; 换成云崽同款 upos 镜像域名. */
-export const normalizeBilibiliAudioUrl = (url: string) =>
-  url.replace(/^https?:\/\/\d+\.\d+\.\d+\.\d+\/\/?/, 'https://upos-sz-mirrorhw.bilivideo.com/')
-
 export const selectBilibiliAudio = (payload: BilibiliPlayUrl) => {
   const audio = payload.data?.dash?.audio ?? []
   const selected = audio
@@ -172,7 +166,7 @@ export const selectBilibiliAudio = (payload: BilibiliPlayUrl) => {
   const durl = payload.data?.durl?.find(item => item.url || item.backup_url?.length)
   const durlUrl = durl?.url || durl?.backup_url?.[0]
   if (!durlUrl) return undefined
-  return { id: 0, url: normalizeBilibiliAudioUrl(durlUrl) }
+  return { id: 0, url: toPlayableBilibiliUrl(durlUrl, durl?.backup_url ?? []) }
 }
 
 export class BilibiliMusicProvider implements MusicProvider {
@@ -190,9 +184,6 @@ export class BilibiliMusicProvider implements MusicProvider {
   }
 
   private signedAppUrl(url: string, extra: Record<string, string | number>) {
-    if (!this.appKey || !this.appSecret) {
-      throw new Error('哔哩哔哩：未配置 App 凭据。请在配置面板填写 music.bilibili.appKey/appSecret，或设置环境变量 HIRA_BILIBILI_APP_KEY/HIRA_BILIBILI_APP_SECRET（不内置公共 appKey）')
-    }
     return signedBilibiliAppUrl(url, bilibiliAppParams(this.appKey, extra), this.appSecret)
   }
 
@@ -244,7 +235,7 @@ export class BilibiliMusicProvider implements MusicProvider {
     const raw = item.raw as BilibiliVideoRef | undefined
     if (raw?.aid && raw?.cid) return raw
 
-    const bvid = item.id.match(bvPattern)?.[0] || item.pageUrl.match(bvPattern)?.[0]
+    const bvid = extractBvFromText(item.id) || extractBvFromText(item.pageUrl)
     if (!bvid) return {}
 
     const data = await this.requestJson<BilibiliVideoInfo>(
@@ -264,7 +255,10 @@ export class BilibiliMusicProvider implements MusicProvider {
       cid: info.cid,
       object_id: info.aid
     })
-    const data = await this.requestJson<BilibiliPlayUrl>(playUrl, { defaultHeaders: false })
+    const data = await this.requestJson<BilibiliPlayUrl>(playUrl, {
+      defaultHeaders: false,
+      ...(this.cookie ? { headers: { Cookie: this.cookie } } : {})
+    })
     const audio = selectBilibiliAudio(data)
     if (!audio) {
       throw new Error('哔哩哔哩：未返回可用音频流（可尝试配置 music.cookies.bilibili 或稍后重试）')

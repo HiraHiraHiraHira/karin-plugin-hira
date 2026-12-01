@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 const themeStorageKey = 'theme'
 const themeChangedEventName = 'hira-theme-changed'
@@ -8,7 +8,7 @@ const ThemeProps = {
   light: 'light',
   dark: 'dark',
   system: 'system',
-  inverse: 'inverse',
+  inverse: 'inverse'
 } as const
 
 type StoredTheme = typeof ThemeProps.system | typeof ThemeProps.inverse
@@ -30,9 +30,7 @@ const isAppliedTheme = (value: unknown): value is AppliedTheme => (
 
 const isKarinThemeMessage = (value: unknown): value is KarinThemeMessage => {
   if (!value || typeof value !== 'object') return false
-
-  const message = value as Partial<KarinThemeMessage>
-  return message.type === karinThemeMessageType
+  return (value as Partial<KarinThemeMessage>).type === karinThemeMessageType
 }
 
 const readStoredTheme = (): StoredTheme => {
@@ -50,95 +48,71 @@ const readStoredTheme = (): StoredTheme => {
   return ThemeProps.system
 }
 
-const getSystemTheme = (): AppliedTheme => (
-  window.matchMedia('(prefers-color-scheme: dark)').matches
-    ? ThemeProps.dark
-    : ThemeProps.light
-)
-
-const getInverseSystemTheme = (): AppliedTheme => (
-  window.matchMedia('(prefers-color-scheme: dark)').matches
-    ? ThemeProps.light
-    : ThemeProps.dark
-)
-
-const getAppliedTheme = (theme: StoredTheme): AppliedTheme => (
-  theme === ThemeProps.system ? getSystemTheme() : getInverseSystemTheme()
-)
-
-const applyThemeClass = (theme: StoredTheme) => {
-  return applyResolvedThemeClass(getAppliedTheme(theme))
+const getAppliedTheme = (theme: StoredTheme): AppliedTheme => {
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+  if (theme === ThemeProps.system) return prefersDark ? ThemeProps.dark : ThemeProps.light
+  return prefersDark ? ThemeProps.light : ThemeProps.dark
 }
 
 const applyResolvedThemeClass = (appliedTheme: AppliedTheme) => {
   document.documentElement.classList.remove(ThemeProps.light, ThemeProps.dark)
   document.documentElement.classList.add(appliedTheme)
   document.documentElement.dataset.theme = appliedTheme
-
   return appliedTheme
 }
 
+const isTrustedThemeMessageEvent = (event: MessageEvent<unknown>) => {
+  if (event.origin === window.location.origin) return true
+  return window.parent !== window && event.source === window.parent
+}
+
 export const useTheme = () => {
-  const [theme, setThemeState] = useState<StoredTheme>(() => readStoredTheme())
-  const [appliedTheme, setAppliedTheme] = useState<AppliedTheme>(() => getAppliedTheme(theme))
-
-  const setTheme = useCallback((nextTheme: StoredTheme) => {
-    localStorage.setItem(themeStorageKey, nextTheme)
-    setThemeState(nextTheme)
-    setAppliedTheme(applyThemeClass(nextTheme))
-    window.dispatchEvent(new CustomEvent(themeChangedEventName, { detail: nextTheme }))
-  }, [])
-
-  const setSystemTheme = useCallback(() => {
-    setTheme(ThemeProps.system)
-  }, [setTheme])
-
-  const setInverseTheme = useCallback(() => {
-    setTheme(ThemeProps.inverse)
-  }, [setTheme])
-
-  const toggleTheme = useCallback(() => {
-    setTheme(theme === ThemeProps.system ? ThemeProps.inverse : ThemeProps.system)
-  }, [setTheme, theme])
+  const [themeState, setThemeState] = useState<{ theme: StoredTheme, appliedTheme: AppliedTheme }>(() => {
+    const initialTheme = readStoredTheme()
+    return { theme: initialTheme, appliedTheme: getAppliedTheme(initialTheme) }
+  })
 
   useEffect(() => {
-    setAppliedTheme(applyThemeClass(theme))
+    applyResolvedThemeClass(themeState.appliedTheme)
+  }, [themeState.appliedTheme])
 
+  useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+
+    const syncFromStored = (nextTheme: StoredTheme, forcedApplied?: AppliedTheme) => {
+      const nextApplied = forcedApplied ?? getAppliedTheme(nextTheme)
+      setThemeState({ theme: nextTheme, appliedTheme: nextApplied })
+    }
+
     const handleSystemThemeChange = () => {
-      setAppliedTheme(applyThemeClass(theme))
+      syncFromStored(readStoredTheme())
     }
 
     const handleStorageChange = (event: StorageEvent) => {
       if (event.key !== themeStorageKey) return
-
-      const nextTheme = readStoredTheme()
-      setThemeState(nextTheme)
-      setAppliedTheme(applyThemeClass(nextTheme))
+      syncFromStored(readStoredTheme())
     }
 
     const handleThemeChange = (event: Event) => {
       const nextTheme = (event as CustomEvent<StoredTheme>).detail
       if (!isStoredTheme(nextTheme)) return
-
-      setThemeState(nextTheme)
-      setAppliedTheme(applyThemeClass(nextTheme))
+      syncFromStored(nextTheme)
     }
 
     const handleKarinThemeMessage = (event: MessageEvent<unknown>) => {
+      if (!isTrustedThemeMessageEvent(event)) return
       if (!isKarinThemeMessage(event.data)) return
 
       const messageTheme = event.data.theme
       const nextTheme: StoredTheme = isStoredTheme(messageTheme ?? null)
         ? messageTheme as StoredTheme
         : readStoredTheme()
-      const nextAppliedTheme = isAppliedTheme(event.data.appliedTheme)
+      const nextApplied = isAppliedTheme(event.data.appliedTheme)
         ? event.data.appliedTheme
-        : getAppliedTheme(nextTheme)
+        : undefined
 
       localStorage.setItem(themeStorageKey, nextTheme)
-      setThemeState(nextTheme)
-      setAppliedTheme(applyResolvedThemeClass(nextAppliedTheme))
+      syncFromStored(nextTheme, nextApplied)
     }
 
     mediaQuery.addEventListener('change', handleSystemThemeChange)
@@ -152,20 +126,7 @@ export const useTheme = () => {
       window.removeEventListener(themeChangedEventName, handleThemeChange)
       window.removeEventListener('message', handleKarinThemeMessage)
     }
-  }, [theme])
+  }, [])
 
-  const isDark = useMemo(() => appliedTheme === ThemeProps.dark, [appliedTheme])
-  const isLight = useMemo(() => appliedTheme === ThemeProps.light, [appliedTheme])
-
-  return {
-    theme,
-    appliedTheme,
-    isDark,
-    isLight,
-    isSystem: theme === ThemeProps.system,
-    isInverse: theme === ThemeProps.inverse,
-    setSystemTheme,
-    setInverseTheme,
-    toggleTheme,
-  }
+  return themeState
 }

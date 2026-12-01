@@ -1,12 +1,11 @@
-export const createDocument = (body: string, width = 920, useDarkTheme = false) => `<!doctype html>
-<html lang="zh-CN" data-theme="${useDarkTheme ? 'dark' : 'light'}">
+export const createDocument = (body: string, width = 920) => `<!doctype html>
+<html lang="zh-CN" data-theme="light">
 <head style="display:none!important">
 <meta charset="utf-8">
 <meta name="viewport" content="width=${width}, initial-scale=1">
 <style style="display:none!important">
 * { box-sizing: border-box; }
 
-/* 主题颜色系统 - 浅色主题 */
 :root {
   --hira-bg: #f8f9fb;
   --hira-fg: #0f172a;
@@ -14,9 +13,7 @@ export const createDocument = (body: string, width = 920, useDarkTheme = false) 
   --hira-border: rgba(15, 23, 42, 0.1);
   --hira-surface: #ffffff;
   --hira-surface-strong: #ffffff;
-  --hira-surface-hover: #f1f5f9;
 
-  /* 语义化颜色 */
   --hira-blue: #3b82f6;
   --hira-violet: #8b5cf6;
   --hira-teal: #14b8a6;
@@ -25,35 +22,9 @@ export const createDocument = (body: string, width = 920, useDarkTheme = false) 
   --hira-green: #10b981;
   --hira-red: #ef4444;
 
-  /* 阴影 */
   --hira-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
   --hira-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
   --hira-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.12);
-}
-
-/* 主题颜色系统 - 暗色主题 */
-[data-theme="dark"] {
-  --hira-bg: #0f172a;
-  --hira-fg: #f1f5f9;
-  --hira-muted: #94a3b8;
-  --hira-border: rgba(248, 250, 252, 0.1);
-  --hira-surface: #1e293b;
-  --hira-surface-strong: #334155;
-  --hira-surface-hover: #475569;
-
-  /* 语义化颜色调整 */
-  --hira-blue: #60a5fa;
-  --hira-violet: #a78bfa;
-  --hira-teal: #2dd4bf;
-  --hira-pink: #f472b6;
-  --hira-amber: #fbbf24;
-  --hira-green: #34d399;
-  --hira-red: #f87171;
-
-  /* 阴影调整 */
-  --hira-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --hira-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --hira-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 html {
   background: var(--hira-bg);
@@ -83,7 +54,6 @@ body {
   border: 1px solid var(--hira-border);
   box-shadow: var(--hira-shadow-lg);
   overflow: hidden;
-  transition: all 0.3s ease;
 }
 .hira-render-shell::before {
   content: "";
@@ -131,11 +101,6 @@ body {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  animation: pulse 2s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
 }
 .hero-word {
   margin: 0;
@@ -271,12 +236,6 @@ body {
   border-radius: 12px;
   background: var(--hira-surface-strong);
   border: 1px solid var(--hira-border);
-  transition: all 0.2s ease;
-}
-.command-item:hover {
-  background: var(--hira-surface-hover);
-  transform: translateY(-2px);
-  box-shadow: var(--hira-shadow-md);
 }
 .command-icon {
   display: grid;
@@ -313,79 +272,6 @@ body {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.music-list {
-  display: grid;
-  gap: 14px;
-}
-.music-row {
-  display: grid;
-  grid-template-columns: 52px 1fr auto;
-  align-items: center;
-  gap: 16px;
-  min-height: 72px;
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--hira-surface-strong);
-  border: 1px solid var(--hira-border);
-  transition: all 0.2s ease;
-}
-.music-row:hover {
-  background: var(--hira-surface-hover);
-  transform: translateY(-2px);
-  box-shadow: var(--hira-shadow-md);
-}
-.music-index {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--hira-blue), var(--hira-violet));
-  color: #fff;
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 18px;
-  font-weight: 900;
-  box-shadow: var(--hira-shadow-sm);
-}
-.song-main {
-  flex: 1;
-  min-width: 0;
-}
-.song-title {
-  margin: 0 0 6px;
-  color: var(--hira-fg);
-  font-size: 19px;
-  line-height: 1.3;
-  font-weight: 800;
-  overflow-wrap: anywhere;
-}
-.song-artists {
-  margin: 0;
-  color: var(--hira-muted);
-  font-size: 14px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.duration {
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--hira-violet) 12%, transparent);
-  color: var(--hira-violet);
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 13px;
-  font-weight: 800;
-}
-.card-tip {
-  margin: 16px 0 0;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--hira-teal) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--hira-teal) 20%, transparent);
-  color: var(--hira-teal);
-  font-size: 14px;
-  line-height: 1.6;
-  font-weight: 700;
-}
 .status-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -397,11 +283,6 @@ body {
   border-radius: 12px;
   background: var(--hira-surface-strong);
   border: 1px solid var(--hira-border);
-  transition: all 0.2s ease;
-}
-.status-item:hover {
-  background: var(--hira-surface-hover);
-  box-shadow: var(--hira-shadow-md);
 }
 .status-head {
   display: flex;
@@ -599,11 +480,6 @@ body {
   border-radius: 12px;
   background: var(--hira-surface);
   border: 1px solid var(--hira-border);
-  transition: all 0.2s ease;
-}
-.update-change-list li:hover {
-  background: var(--hira-surface-hover);
-  box-shadow: var(--hira-shadow-sm);
 }
 .update-change-index {
   display: grid;
@@ -710,11 +586,6 @@ body {
   border-radius: 12px;
   background: var(--hira-surface);
   border: 1px solid var(--hira-border);
-  transition: all 0.2s ease;
-}
-.metric-card:hover {
-  background: var(--hira-surface-hover);
-  box-shadow: var(--hira-shadow-sm);
 }
 .metric-label {
   color: var(--hira-muted);

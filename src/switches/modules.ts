@@ -40,8 +40,8 @@ export const switchModules: SwitchModule[] = [
   { id: 'light:buyer', label: '买家秀', aliases: ['买家秀'], parent: 'light:fun' },
   { id: 'light:tired', label: '累了', aliases: ['累了'], parent: 'light:fun' },
   { id: 'light:query', label: '查询（医药/软件）', aliases: ['查询', '医药', '医药查询', '推荐软件'], parent: 'light' },
-  { id: 'translate', label: '翻译', aliases: ['翻译', 'translate'], parent: 'translate' },
-  { id: 'summary', label: 'AI 总结', aliases: ['总结', 'AI总结', 'ai总结', '网页总结'], parent: 'summary' }
+  { id: 'translate', label: '翻译', aliases: ['翻译', 'translate'] },
+  { id: 'summary', label: 'AI 总结', aliases: ['总结', 'AI总结', 'ai总结', '网页总结'] }
 ]
 
 /** 命令里可用的「关」动词，长的在前，保证 `打开` 不会被 `开` 抢先切掉。 */
@@ -57,10 +57,34 @@ for (const module of switchModules) {
   for (const alias of module.aliases) moduleByAlias.set(alias.toLowerCase(), module.id)
 }
 
-/** 全部可关闭的叶子模块（不含上位模块），`#全部开关` 用 */
+/** 顶层根模块（无上位模块），`#全部关闭` 禁用这些即可覆盖全部子模块 */
+export const rootModuleIds = switchModules
+  .filter(module => !module.parent)
+  .map(module => module.id)
+
+/** 全部可关闭的叶子模块（不含上位模块） */
 export const leafModuleIds = switchModules
   .filter(module => !switchModules.some(child => child.parent === module.id))
   .map(module => module.id)
+
+/** 递归收集某个模块的所有子孙模块 id（不含自身） */
+export const collectDescendantIds = (moduleId: string): string[] => {
+  const result: string[] = []
+  const queue = [moduleId]
+  const seen = new Set<string>([moduleId])
+
+  while (queue.length > 0) {
+    const parentId = queue.shift()!
+    for (const candidate of switchModules) {
+      if (candidate.parent === parentId && !seen.has(candidate.id)) {
+        seen.add(candidate.id)
+        result.push(candidate.id)
+        queue.push(candidate.id)
+      }
+    }
+  }
+  return result
+}
 
 /** 含上位模块的全部 id */
 export const allModuleIds = switchModules.map(module => module.id)

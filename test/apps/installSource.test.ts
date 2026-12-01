@@ -1,6 +1,10 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { describe, expect, it } from 'vitest'
 
-import { isNpmRegistrySpec } from '@/apps/installSource'
+import { isNpmRegistrySpec, readPackageDependencySpec } from '@/update/installSource'
 
 describe('isNpmRegistrySpec', () => {
   it('treats versions, ranges, tags and npm aliases as registry installs', () => {
@@ -24,6 +28,23 @@ describe('isNpmRegistrySpec', () => {
       'D:/plugins/karin-plugin-hira'
     ]) {
       expect(isNpmRegistrySpec(spec), String(spec)).toBe(false)
+    }
+  })
+
+  it('reads plugin specs declared under devDependencies or optionalDependencies without a dependencies block', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hira-install-src-'))
+    try {
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+        devDependencies: { 'karin-plugin-hira': '^0.1.0' }
+      }))
+      expect(readPackageDependencySpec('karin-plugin-hira', dir)).toBe('^0.1.0')
+
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+        optionalDependencies: { 'karin-plugin-hira': 'file:../hira' }
+      }))
+      expect(readPackageDependencySpec('karin-plugin-hira', dir)).toBe('file:../hira')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })

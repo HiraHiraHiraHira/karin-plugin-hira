@@ -15,7 +15,7 @@ vi.mock('@/config', () => ({
 
 describe('app runtime config', () => {
   it('builds help and status patterns from configured commands plus aliases', async () => {
-    const { createConfiguredCommandRegExp } = await import('@/apps/runtime')
+    const { createConfiguredCommandRegExp } = await import('@/shared/appRuntime')
 
     const helpReg = createConfiguredCommandRegExp(configMock.app.helpCommand, ['hira\\s*帮助', 'hi\\s*帮助'])
     const statusReg = createConfiguredCommandRegExp(configMock.app.statusCommand, ['hira\\s*状态', 'hi\\s*状态'])
@@ -32,7 +32,7 @@ describe('app runtime config', () => {
   })
 
   it('exposes the app enabled flag for handlers', async () => {
-    const { isHiraAppEnabled } = await import('@/apps/runtime')
+    const { isHiraAppEnabled } = await import('@/shared/appRuntime')
 
     expect(isHiraAppEnabled()).toBe(false)
   })

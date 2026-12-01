@@ -73,7 +73,6 @@ export type TemplateHtmlOptions = {
   body: string
   footer?: string
   width?: number
-  useDarkTheme?: boolean
 }
 
 export type ErrorCardOptions = {

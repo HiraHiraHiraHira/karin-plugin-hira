@@ -2,9 +2,9 @@ import karin from 'node-karin'
 import type { Message } from 'node-karin'
 
 import { Config } from '@/config'
-import { createConfiguredCommandRegExp, isHiraAppEnabled } from '@/apps/runtime'
 import { buildHelpCardHtml, logCardRenderFailure, renderCardImage } from '@/services/cardRender'
 import { replyPlainText } from '@/services/message'
+import { createConfiguredCommandRegExp, isHiraAppEnabled } from '@/shared/appRuntime'
 
 /** R apps/help.js 的别名表：菜单/help/说明/功能/指令/使用说明 都算帮助命令。 */
 export const helpAliases = ['hira\\s*帮助', 'hi\\s*帮助', '菜单', 'help', '说明', '功能', '指令', '使用说明']
@@ -76,6 +76,10 @@ export const helpFallbackText = () => [
   ...helpMenu.flatMap(group => [
     group.title,
     ...group.items.map(item => `${item.title} | ${item.description}`),
+    ...(group.subGroups ?? []).flatMap(subGroup => [
+      `  ${subGroup.title}`,
+      ...subGroup.items.map(item => `  ${item.title} | ${item.description}`)
+    ]),
     ''
   ]),
   '默认不包含未列出的第三方平台功能。'

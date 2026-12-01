@@ -1,17 +1,12 @@
-import { createRequire } from 'node:module'
-
 import axios from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchJson, fetchResponse, readResponseBytes, toAxiosProxy } from '@/services/http'
+import { fetchJson, fetchResponse, readResponseBytes, resolveRedirectUrl, toAxiosProxy } from '@/services/http'
 
 // insecure 分支走 axios 的独立通道，用 mock 拦截即可保证测试不触网。
 const { axiosRequest } = vi.hoisted(() => ({ axiosRequest: vi.fn() }))
 
 vi.mock('axios', () => ({ default: { request: axiosRequest } }))
-
-// http.ts 的 insecure 分支用裸 require 取 node:https；ESM 测试环境默认没有这个全局函数。
-const nodeRequire = createRequire(import.meta.url)
 
 // 模拟一个会响应 abort 的 fetch：收到中止信号时抛出 AbortError
 const abortableFetch = () => vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
@@ -194,7 +189,6 @@ describe('fetchResponse retry', () => {
 describe('fetchResponse insecure branch', () => {
   beforeEach(() => {
     axiosRequest.mockReset()
-    vi.stubGlobal('require', nodeRequire)
   })
 
   afterEach(() => {
@@ -246,5 +240,38 @@ describe('fetchResponse insecure branch', () => {
         options: expect.objectContaining({ rejectUnauthorized: false })
       })
     }))
+  })
+})
+
+describe('fetchJson timeout retry & resolveRedirectUrl safety', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('retries after a per-attempt timeout in fetchJson instead of treating it as caller abort', async () => {
+    let calls = 0
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchJson('https://example.test/retry-timeout', { timeoutMs: 25, retryDelayMs: 0 })).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects non-http redirect targets and cancels response bodies', async () => {
+    const cancel = vi.fn(async () => undefined)
+    const response = new Response(null, { status: 302, headers: { location: 'file:///etc/passwd' } })
+    Object.defineProperty(response, 'body', { value: { cancel } })
+    vi.stubGlobal('fetch', vi.fn(async () => response))
+
+    await expect(resolveRedirectUrl('https://example.test/short', { retryDelayMs: 0 })).rejects.toThrow('协议不受支持')
+    expect(cancel).toHaveBeenCalledTimes(1)
   })
 })

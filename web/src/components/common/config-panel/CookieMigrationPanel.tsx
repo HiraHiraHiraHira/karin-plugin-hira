@@ -1,12 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Button, Card, Description, Label, toast } from '@heroui/react'
 import { Clipboard, Download, Upload } from 'lucide-react'
 
+import { exportCookies } from '../../../api/config'
 import type { ConfigType } from '../../../types/config'
 import type { DeviceLayout } from './types'
 import {
+  countExportedCookies,
   exportCookieMigrationPayload,
-  importCookieMigrationPayload
+  importCookieMigrationPayload,
+  resolveExportCookies
 } from './cookieMigration'
 
 type CookieMigrationPanelProps = {
@@ -18,18 +21,26 @@ type CookieMigrationPanelProps = {
 const CookieMigrationPanel = ({ config, device, onApplyConfig }: CookieMigrationPanelProps) => {
   const [exportText, setExportText] = useState('')
   const [importText, setImportText] = useState('')
+  const [exporting, setExporting] = useState(false)
 
   const compact = device === 'mobile'
-  const exportCount = useMemo(() => {
-    const musicCount = Object.values(config.music.cookies).filter(value => value.trim()).length
-    const resolverCount = Object.values(config.resolver.cookies).filter(value => value.trim()).length
-    return musicCount + resolverCount
-  }, [config])
 
-  const handleExport = () => {
-    const payload = exportCookieMigrationPayload(config)
-    setExportText(payload)
-    toast.success(exportCount > 0 ? `已生成 ${exportCount} 项 Cookie 迁移包` : '已生成空 Cookie 迁移包')
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      const backendCookies = await exportCookies()
+      const resolved = resolveExportCookies(config, backendCookies)
+      const count = countExportedCookies(resolved)
+      const payload = exportCookieMigrationPayload(resolved)
+      setExportText(payload)
+      toast.success(count > 0 ? `已生成 ${count} 项 Cookie 迁移包` : '已生成空 Cookie 迁移包')
+    } catch (error) {
+      toast.danger('生成迁移包失败', {
+        description: error instanceof Error ? error.message : '无法从服务端读取 Cookie'
+      })
+    } finally {
+      setExporting(false)
+    }
   }
 
   const handleCopy = async () => {
@@ -67,7 +78,7 @@ const CookieMigrationPanel = ({ config, device, onApplyConfig }: CookieMigration
           <Description>从本地导出 Cookie 迁移包，云端粘贴后代入当前表单，再点击保存。</Description>
         </div>
         <div className="flex shrink-0 gap-2">
-          <Button size={compact ? 'sm' : 'md'} variant="secondary" onPress={handleExport}>
+          <Button size={compact ? 'sm' : 'md'} variant="secondary" isPending={exporting} onPress={handleExport}>
             <Download size={16} aria-hidden="true" />
             <span>生成</span>
           </Button>

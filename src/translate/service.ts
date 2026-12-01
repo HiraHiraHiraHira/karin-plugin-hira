@@ -1,28 +1,17 @@
 import { Config } from '@/config'
 import { fetchJson } from '@/services/http'
+import { errorMessage } from '@/shared/appRuntime'
 import type { TranslateTarget } from '@/translate/commandParser'
 
 /**
  * 腾讯交互翻译（transmart）协议：
  * 1. `text_analysis` 先探测源语言；
  * 2. `auto_translation` 用探测到的源语言 + 目标语言出译文。
- * 语言码沿用 R constants/constant.js 的 tencentTransMap（补齐云崽缺的法/德/文言文）。
  */
 const transmartClientKey = 'browser-firefox-111.0.0-Mac OS-d35fca23-eb48-45ba-9913-114f1177b02b-1679376552800'
 const transmartUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:109.0) Gecko/20100101 Firefox/111.0'
 
-const transmartLangMap: Record<TranslateTarget, string> = {
-  zh: 'zh',
-  en: 'en',
-  ja: 'ja',
-  ko: 'ko',
-  fr: 'fr',
-  de: 'de',
-  ru: 'ru',
-  wyw: 'wyw'
-}
-
-/** R 探测失败时回落到 `en`；这里用 transmart 支持的 `auto`，避免把中文正文按英文再翻一次。 */
+/** 探测失败时回落到 `auto`，避免把中文正文按英文再翻一次。 */
 const fallbackSourceLang = 'auto'
 
 type TransmartResponse = {
@@ -35,7 +24,7 @@ type DeepLXResponse = {
   data?: string
 }
 
-const callTransmart = async <T>(body: unknown, timeoutMs: number) => fetchJson<T>(Config.translate.tencentApi.trim(), {
+const callTransmart = async <T>(apiUrl: string, body: unknown, timeoutMs: number) => fetchJson<T>(apiUrl, {
   timeoutMs,
   method: 'POST',
   body: JSON.stringify(body),
@@ -46,10 +35,14 @@ const callTransmart = async <T>(body: unknown, timeoutMs: number) => fetchJson<T
 })
 
 /** 探测源语言，失败时返回 `auto`（由后端自行判断），不阻塞翻译主流程。 */
-export const detectSourceLanguage = async (text: string, timeoutMs = Config.translate.timeoutSeconds * 1000) => {
-  if (!Config.translate.tencentApi.trim()) return fallbackSourceLang
+export const detectSourceLanguage = async (
+  text: string,
+  timeoutMs = Config.translate.timeoutSeconds * 1000,
+  tencentApi = Config.translate.tencentApi.trim()
+) => {
+  if (!tencentApi) return fallbackSourceLang
   try {
-    const payload = await callTransmart<TransmartResponse>({
+    const payload = await callTransmart<TransmartResponse>(tencentApi, {
       header: { fn: 'text_analysis', client_key: transmartClientKey },
       text,
       type: 'plain',
@@ -64,17 +57,23 @@ export const detectSourceLanguage = async (text: string, timeoutMs = Config.tran
   return fallbackSourceLang
 }
 
-const translateWithTransmart = async (text: string, target: TranslateTarget, sourceLang: string, timeoutMs: number) => {
-  if (!Config.translate.tencentApi.trim()) throw new Error('未配置腾讯翻译接口')
+const translateWithTransmart = async (
+  apiUrl: string,
+  text: string,
+  target: TranslateTarget,
+  sourceLang: string,
+  timeoutMs: number
+) => {
+  if (!apiUrl) throw new Error('未配置腾讯翻译接口')
 
-  const payload = await callTransmart<TransmartResponse>({
+  const payload = await callTransmart<TransmartResponse>(apiUrl, {
     header: { fn: 'auto_translation', client_key: transmartClientKey },
     type: 'plain',
     model_category: 'normal',
     text_domain: 'general',
     // R trans-strategy.js 的首尾空串占位：译文固定落在下标 1。
     source: { lang: sourceLang, text_list: ['', text, ''] },
-    target: { lang: transmartLangMap[target] }
+    target: { lang: target }
   }, timeoutMs)
 
   if (payload.header?.ret_code !== 'succ') {
@@ -85,45 +84,47 @@ const translateWithTransmart = async (text: string, target: TranslateTarget, sou
   return translated.trim()
 }
 
-/** deeplxApi 允许逗号分隔多镜像，逐次随机选一个，避免单点镜像挂掉就整体失败。 */
+/** deeplxApi 允许逗号分隔多镜像，随机起始并依次故障转移。 */
 export const resolveDeeplxUrls = (raw: string) => raw.split(',').map(url => url.trim()).filter(Boolean)
 
 export const translateText = async (text: string, target: TranslateTarget) => {
-  // transmart 明确拒绝 wyw（Unrecognized target language），DeepL/DeepLX 也没有该语言，
-  // 与其白跑一次接口再回失败，不如直接给出可读提示。
   if (target === 'wyw') throw new Error('暂不支持翻译为文言文：当前翻译接口没有 wyw 语言支持。')
 
-  const timeoutMs = Config.translate.timeoutSeconds * 1000
+  const translateConfig = Config.translate
+  const timeoutMs = translateConfig.timeoutSeconds * 1000
+  const tencentApi = translateConfig.tencentApi.trim()
   const failures: string[] = []
-  const sourceLang = await detectSourceLanguage(text, timeoutMs)
+  const sourceLang = await detectSourceLanguage(text, timeoutMs, tencentApi)
 
-  const deeplxUrls = resolveDeeplxUrls(Config.translate.deeplxApi)
+  const deeplxUrls = resolveDeeplxUrls(translateConfig.deeplxApi)
   if (deeplxUrls.length > 0) {
-    const url = deeplxUrls[Math.floor(Math.random() * deeplxUrls.length)]
-    try {
-      const payload = await fetchJson<DeepLXResponse>(url, {
-        timeoutMs,
-        method: 'POST',
-        body: JSON.stringify({
-          text,
-          // DeepL 语言码是大小写不敏感的大写形式；探测结果是小写 ISO 码，统一转大写，'auto' 原样保留。
-          source_lang: sourceLang === fallbackSourceLang ? sourceLang : sourceLang.toUpperCase(),
-          target_lang: target.toUpperCase()
-        }),
-        headers: { 'Content-Type': 'application/json' }
-      })
-      const translated = typeof payload.data === 'string' ? payload.data.trim() : ''
-      if (translated) return translated
-      failures.push('DeepLX 没有返回译文')
-    } catch (error) {
-      failures.push(`DeepLX：${error instanceof Error ? error.message : String(error)}`)
+    const startIndex = Math.floor(Math.random() * deeplxUrls.length)
+    for (let offset = 0; offset < deeplxUrls.length; offset += 1) {
+      const url = deeplxUrls[(startIndex + offset) % deeplxUrls.length]
+      try {
+        const payload = await fetchJson<DeepLXResponse>(url, {
+          timeoutMs,
+          method: 'POST',
+          body: JSON.stringify({
+            text,
+            source_lang: sourceLang === fallbackSourceLang ? sourceLang : sourceLang.toUpperCase(),
+            target_lang: target.toUpperCase()
+          }),
+          headers: { 'Content-Type': 'application/json' }
+        })
+        const translated = typeof payload.data === 'string' ? payload.data.trim() : ''
+        if (translated) return translated
+        failures.push('DeepLX 没有返回译文')
+      } catch (error) {
+        failures.push(`DeepLX：${errorMessage(error)}`)
+      }
     }
   }
 
   try {
-    return await translateWithTransmart(text, target, sourceLang, timeoutMs)
+    return await translateWithTransmart(tencentApi, text, target, sourceLang, timeoutMs)
   } catch (error) {
-    failures.push(`腾讯翻译：${error instanceof Error ? error.message : String(error)}`)
+    failures.push(`腾讯翻译：${errorMessage(error)}`)
   }
 
   throw new Error([

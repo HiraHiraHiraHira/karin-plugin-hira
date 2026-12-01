@@ -3,21 +3,19 @@ import { fetchResolverText, resolveResolverRedirectUrl } from '@/services/resolv
 import { dedupeImageUrls, selectBestImageUrl } from './media'
 import { logResolverStage } from './resolverLog'
 import type { ResolvedPost, ResolverFailure, ResolverResult, RichContentBlock } from './types'
+import { hostnameOf } from './url'
+import {
+  asRecord,
+  matchesHost,
+  pushUnique,
+  replaceUndefinedJsonValues,
+  resolverFailure,
+  type JsonRecord
+} from './utils'
 
-const failure = (reason: string): ResolverFailure => ({
-  platform: 'xiaohongshu',
-  displayName: '小红书',
-  ok: false,
-  reason
-})
+const failure = (reason: string): ResolverFailure => resolverFailure('xiaohongshu', '小红书', reason)
 
-const asObject = (value: unknown): Record<string, any> | undefined => {
-  return typeof value === 'object' && value !== null ? value as Record<string, any> : undefined
-}
-
-const pushUnique = (items: string[], value: unknown) => {
-  if (typeof value === 'string' && value.trim() && !items.includes(value)) items.push(value)
-}
+const xhsShortHosts = ['xhslink.com', 'xhslink.cn'] as const
 
 const pushUniqueMany = (items: string[], value: unknown) => {
   if (Array.isArray(value)) {
@@ -29,18 +27,17 @@ const pushUniqueMany = (items: string[], value: unknown) => {
 
 const compactString = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 
-const bestImageUrl = (image: Record<string, any>) => {
-  return selectBestImageUrl([
-    compactString(image.urlDefault),
-    compactString(image.url),
-    compactString(image.urlPre)
-  ])
-}
+const bestImageUrl = (image: JsonRecord) => selectBestImageUrl([
+  compactString(image.urlDefault),
+  compactString(image.url),
+  compactString(image.urlPre)
+])
 
-const xiaohongshuTags = (note: Record<string, any>) => {
+const xiaohongshuTags = (note: JsonRecord) => {
   const tags: string[] = []
   for (const tag of Array.isArray(note.tagList) ? note.tagList : []) {
-    const value = compactString(tag?.name || tag?.tagName)
+    const record = asRecord(tag)
+    const value = compactString(record?.name || record?.tagName)
     if (value && !tags.includes(value)) tags.push(value)
   }
   return tags
@@ -56,26 +53,27 @@ export const extractXiaohongshuNoteId = (url: string) => {
 }
 
 const looksLikeNote = (value: unknown) => {
-  const note = asObject(value)
+  const note = asRecord(value)
   if (!note) return false
   return Boolean(note.title || note.desc || note.imageList || note.video)
 }
 
 const selectFromNoteDetailMap = (value: unknown, noteId?: string) => {
-  const noteDetailMap = asObject(value)
+  const noteDetailMap = asRecord(value)
   if (!noteDetailMap) return undefined
 
-  const detail = noteId ? asObject(noteDetailMap[noteId]) : undefined
-  const firstDetail = detail ?? asObject(Object.values(noteDetailMap)[0])
-  return asObject(firstDetail?.note) ?? firstDetail
+  const detail = noteId ? asRecord(noteDetailMap[noteId]) : undefined
+  const firstDetail = detail ?? asRecord(Object.values(noteDetailMap)[0])
+  return asRecord(firstDetail?.note) ?? firstDetail
 }
 
 const selectNote = (payload: unknown, noteId?: string) => {
-  const root = asObject(payload)
-  const noteContainer = asObject(root?.note)
+  const root = asRecord(payload)
+  const noteContainer = asRecord(root?.note)
+  const stateNote = asRecord(asRecord(root?.state)?.note)
 
   return selectFromNoteDetailMap(root?.noteDetailMap, noteId)
-    ?? selectFromNoteDetailMap(root?.state?.note?.noteDetailMap, noteId)
+    ?? selectFromNoteDetailMap(stateNote?.noteDetailMap, noteId)
     ?? selectFromNoteDetailMap(noteContainer?.noteDetailMap, noteId)
     ?? (looksLikeNote(noteContainer) ? noteContainer : undefined)
 }
@@ -84,26 +82,24 @@ export const normalizeXiaohongshuNote = (pageUrl: string, payload: unknown): Res
   const note = selectNote(payload, extractXiaohongshuNoteId(pageUrl))
   if (!note) return failure('小红书页面数据异常')
 
-  const images: string[] = []
+  const rawImages: string[] = []
   const videos: string[] = []
 
   for (const image of Array.isArray(note.imageList) ? note.imageList : []) {
-    const imageObject = asObject(image)
-    if (imageObject) pushUnique(images, bestImageUrl(imageObject))
+    const imageObject = asRecord(image)
+    if (imageObject) pushUnique(rawImages, bestImageUrl(imageObject))
   }
-  const normalizedImages = dedupeImageUrls(images)
-  images.splice(0, images.length, ...normalizedImages)
+  const images = dedupeImageUrls(rawImages)
 
-  const stream = asObject(note.video?.media?.stream)
-  for (const item of Array.isArray(stream?.h264) ? stream.h264 : []) {
-    pushUniqueMany(videos, item?.backupUrls)
-    pushUniqueMany(videos, item?.backupUrl)
-    pushUnique(videos, item?.masterUrl)
-  }
-  for (const item of Array.isArray(stream?.h265) ? stream.h265 : []) {
-    pushUniqueMany(videos, item?.backupUrls)
-    pushUniqueMany(videos, item?.backupUrl)
-    pushUnique(videos, item?.masterUrl)
+  const stream = asRecord(asRecord(asRecord(note.video)?.media)?.stream)
+  for (const codecList of [stream?.h264, stream?.h265]) {
+    for (const item of Array.isArray(codecList) ? codecList : []) {
+      const record = asRecord(item)
+      if (!record) continue
+      pushUniqueMany(videos, record.backupUrls)
+      pushUniqueMany(videos, record.backupUrl)
+      pushUnique(videos, record.masterUrl)
+    }
   }
 
   if (images.length === 0 && videos.length === 0) return failure('未找到小红书媒体资源')
@@ -116,16 +112,20 @@ export const normalizeXiaohongshuNote = (pageUrl: string, payload: unknown): Res
   const contentBlocks: RichContentBlock[] = [
     description.trim() ? { type: 'text', text: description } : undefined,
     ...images.map(url => ({ type: 'image' as const, url }))
-  ].filter(Boolean) as RichContentBlock[]
+  ].filter((block): block is RichContentBlock => Boolean(block))
   const tags = xiaohongshuTags(note)
-  const authorAvatar = compactString(note.user?.avatar || note.user?.image || note.user?.imageUrl)
+  const user = asRecord(note.user)
+  const authorAvatar = compactString(user?.avatar || user?.image || user?.imageUrl)
+  const createdAt = typeof note.time === 'string' || typeof note.time === 'number'
+    ? note.time
+    : (typeof note.createTime === 'string' || typeof note.createTime === 'number' ? note.createTime : undefined)
 
   return {
     platform: 'xiaohongshu',
     displayName: '小红书笔记',
     title: String(note.title || '小红书笔记'),
     description,
-    author: note.user?.nickname,
+    author: compactString(user?.nickname) || undefined,
     pageUrl,
     videos: videos.map(url => ({ url })),
     images,
@@ -134,7 +134,7 @@ export const normalizeXiaohongshuNote = (pageUrl: string, payload: unknown): Res
       contentBlocks,
       tags,
       authorAvatar: authorAvatar || undefined,
-      createdAt: note.time || note.createTime
+      createdAt
     }
   }
 }
@@ -150,7 +150,7 @@ const parseEmbeddedJson = (html: string) => {
     if (!raw) continue
 
     try {
-      return JSON.parse(raw.replace(/undefined/g, 'null'))
+      return JSON.parse(replaceUndefinedJsonValues(raw))
     } catch {
       continue
     }
@@ -160,7 +160,7 @@ const parseEmbeddedJson = (html: string) => {
 }
 
 const expandShortUrl = async (url: string) => {
-  if (!url.includes('xhslink.com')) return url
+  if (!matchesHost(hostnameOf(url), xhsShortHosts)) return url
   return resolveResolverRedirectUrl(url)
 }
 
@@ -182,12 +182,20 @@ export const resolveXiaohongshu = async (url: string, cookie = ''): Promise<Reso
     return failure('无法识别小红书笔记 ID')
   }
 
-  const html = await fetchResolverText(finalUrl, {
-    headers: {
-      Cookie: cookie,
-      Referer: 'https://www.xiaohongshu.com/'
-    }
-  })
+  let html: string
+  try {
+    html = await fetchResolverText(finalUrl, {
+      headers: {
+        Cookie: cookie,
+        Referer: 'https://www.xiaohongshu.com/'
+      }
+    })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    logResolverStage({ platform: 'xiaohongshu', stage: 'api', ok: false, reason, url: finalUrl, cookie, extra: { source: 'web-html' } })
+    return failure(reason)
+  }
+
   logResolverStage({ platform: 'xiaohongshu', stage: 'api', ok: true, url: finalUrl, cookie, extra: { source: 'web-html' } })
   const state = parseEmbeddedJson(html)
   if (!state) {

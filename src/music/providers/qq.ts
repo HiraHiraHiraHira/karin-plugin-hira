@@ -3,13 +3,13 @@ import crypto from 'node:crypto'
 import type { MusicItem, MusicPlayable, MusicProvider } from '@/music/types'
 import { fetchJson } from '@/services/http'
 
-import { normalizeDuration, requirePlayableUrl } from './helpers'
 import { aggregatorAudioUrl, aggregatorSearch } from './aggregator'
+import { normalizeDuration, providerError, requirePlayableUrl, TtlCache, type RequestJson } from './helpers'
 
 type QQProviderOptions = {
   tempApi?: string
   cookie?: string
-  fetchJson?: <T = unknown>(url: string, options?: Parameters<typeof fetchJson>[1]) => Promise<T>
+  fetchJson?: RequestJson
 }
 
 type QQFileInfo = {
@@ -30,19 +30,12 @@ type QQSearchSong = {
   title?: string
   singer?: Array<{ name?: string }>
   album?: { name?: string, pmid?: string, mid?: string }
+  albummid?: string
+  albumname?: string
   interval?: number
   file?: QQFileInfo
   pay?: { price_track?: number, pay_play?: number }
   sa?: number
-}
-
-type QQClientSearchSong = {
-  songmid?: string
-  songname?: string
-  singer?: Array<{ name?: string }>
-  albummid?: string
-  albumname?: string
-  interval?: number
 }
 
 type QQProfileResponse = {
@@ -59,54 +52,41 @@ const profileUrl = 'https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg
 /** 旧版搜索接口：不需要登录态，musicu 桌面搜索未登录时返回 2001 空列表，用它兜底 */
 const legacySearchUrl = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp'
 
-/**
- * 直链缓存：vkey 有有效期（数小时），10 分钟内复用是安全的。
- * 同一首歌被反复点（或列表里来回选）时省掉一次 vkey + 聚合查询。
- */
-const playableCache = new Map<string, { at: number, audioUrl: string }>()
 const playableCacheTtlMs = 10 * 60_000
 const playableCacheMax = 300
 
-export const resetQQPlayableCache = () => playableCache.clear()
+const playableCache = new TtlCache<string>(playableCacheTtlMs, playableCacheMax)
 
-const playableCacheKey = (item: MusicItem) => {
+export const resetQQPlayableCache = () => {
+  playableCache.clear()
+}
+
+const cookieCacheTag = (cookie: string) => {
+  const trimmed = cookie.trim()
+  if (!trimmed) return 'anon'
+  return crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 12)
+}
+
+const playableCacheKey = (item: MusicItem, cookieTag: string) => {
   const aggregator = (item.raw as { aggregatorUrl?: string } | undefined)?.aggregatorUrl
-  return `${item.id}:${aggregator ? 'aggregator' : 'native'}`
+  return `${item.id}:${aggregator ? 'aggregator' : 'native'}:${cookieTag}`
 }
 
-const readPlayableCache = (item: MusicItem) => {
-  const entry = playableCache.get(playableCacheKey(item))
-  if (!entry) return undefined
-  if (Date.now() - entry.at > playableCacheTtlMs) {
-    playableCache.delete(playableCacheKey(item))
-    return undefined
-  }
-  return entry.audioUrl
-}
+const asRecord = (value: unknown): Record<string, unknown> => (
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+)
 
-const writePlayableCache = (item: MusicItem, audioUrl: string) => {
-  playableCache.set(playableCacheKey(item), { at: Date.now(), audioUrl })
-  if (playableCache.size > playableCacheMax) {
-    const oldest = [...playableCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-    if (oldest) playableCache.delete(oldest[0])
-  }
-}
-
-const asRecord = (value: unknown): Record<string, unknown> => {
-  return value && typeof value === 'object' ? value as Record<string, unknown> : {}
-}
-
-/** 搜索结果、每日推荐、电台、收藏的歌曲结构一致, 共用同一份映射. */
+/** 搜索结果（桌面/旧版）、每日推荐、电台、收藏的歌曲结构统一映射. */
 export const normalizeQQTracks = (tracks: QQSearchSong[] | undefined): MusicItem[] => {
   return (tracks ?? []).map(item => {
-    const mid = item.mid || item.songmid || String(item.id ?? item.songid ?? '')
-    const albumMid = item.album?.pmid || item.album?.mid || ''
+    const mid = (item.mid || item.songmid || String(item.id ?? item.songid ?? '')).trim()
+    const albumMid = item.album?.pmid || item.album?.mid || item.albummid || ''
     return {
       id: mid,
       source: 'qq' as const,
       title: item.name || item.songname || item.title || '未知歌曲',
       artists: (item.singer ?? []).map(singer => singer.name || '').filter(Boolean),
-      album: item.album?.name,
+      album: item.album?.name ?? item.albumname,
       durationSeconds: normalizeDuration(item.interval),
       coverUrl: albumMid ? `https://y.qq.com/music/photo_new/T002R300x300M000${albumMid}.jpg` : undefined,
       pageUrl: `https://y.qq.com/n/ryqq/songDetail/${mid}`,
@@ -115,27 +95,13 @@ export const normalizeQQTracks = (tracks: QQSearchSong[] | undefined): MusicItem
   }).filter(item => item.id)
 }
 
-/** 旧搜索接口的返回结构：data.song.list[]，字段是 songmid/songname/singer[].name/albummid/interval */
+/** 旧搜索接口的返回结构：data.song.list[] */
 export const normalizeQQClientSearchResult = (payload: unknown): MusicItem[] => {
   const root = asRecord(payload)
   const data = asRecord(root.data)
   const song = asRecord(data.song)
-  const list = Array.isArray(song.list) ? song.list as QQClientSearchSong[] : []
-
-  return list.map(item => {
-    const mid = (item.songmid || '').trim()
-    return {
-      id: mid,
-      source: 'qq' as const,
-      title: item.songname || '未知歌曲',
-      artists: (item.singer ?? []).map(singer => singer.name || '').filter(Boolean),
-      album: item.albumname,
-      durationSeconds: normalizeDuration(item.interval),
-      coverUrl: item.albummid ? `https://y.qq.com/music/photo_new/T002R300x300M000${item.albummid}.jpg` : undefined,
-      pageUrl: `https://y.qq.com/n/ryqq/songDetail/${mid}`,
-      raw: item
-    }
-  }).filter(item => item.id)
+  const list = Array.isArray(song.list) ? song.list as QQSearchSong[] : []
+  return normalizeQQTracks(list)
 }
 
 /** 官方桌面搜索的返回结构：req_1.data.body.song.list[] */
@@ -146,7 +112,6 @@ export const normalizeQQSearchResult = (payload: unknown): MusicItem[] => {
   const body = asRecord(data.body)
   const song = asRecord(body.song)
   const list = Array.isArray(song.list) ? song.list as QQSearchSong[] : []
-
   return normalizeQQTracks(list)
 }
 
@@ -255,29 +220,38 @@ export class QQProvider implements MusicProvider {
   readonly source = 'qq' as const
   private readonly tempApi: string
   private readonly cookie: string
-  private readonly requestJson: NonNullable<QQProviderOptions['fetchJson']>
+  private readonly cookieTag: string
+  private readonly requestJson: RequestJson
 
   constructor(options: QQProviderOptions) {
     this.tempApi = options.tempApi ?? ''
     this.cookie = options.cookie ?? ''
+    this.cookieTag = cookieCacheTag(this.cookie)
     this.requestJson = options.fetchJson ?? fetchJson
+  }
+
+  private qqHeaders(includeJson = false) {
+    return {
+      ...(includeJson ? { 'Content-Type': 'application/json' } : {}),
+      Referer: 'https://y.qq.com/',
+      ...(this.cookie ? { Cookie: this.cookie } : {})
+    }
+  }
+
+  private postMusicu<T>(payload: Record<string, unknown>) {
+    return this.requestJson<T>(musicuUrl, {
+      method: 'POST',
+      headers: this.qqHeaders(true),
+      body: JSON.stringify(payload)
+    })
   }
 
   /** 官方桌面搜索：未登录态下可能返回 code 2001 空列表 */
   private async searchOfficial(keyword: string, page: number, pageSize: number): Promise<MusicItem[]> {
     try {
-      const data = await this.requestJson(musicuUrl, {
-        method: 'POST',
-        body: JSON.stringify(buildQQSearchBody(keyword, page, pageSize)),
-        headers: {
-          'Content-Type': 'application/json',
-          Referer: 'https://y.qq.com/',
-          ...(this.cookie ? { Cookie: this.cookie } : {})
-        }
-      })
+      const data = await this.postMusicu(buildQQSearchBody(keyword, page, pageSize))
       return normalizeQQSearchResult(data)
     } catch {
-      // 云崽行为: 搜索失败就是没有结果, 由调用方回 "没有找到歌曲！", 不伪造列表.
       return []
     }
   }
@@ -286,12 +260,7 @@ export class QQProvider implements MusicProvider {
   private async searchLegacy(keyword: string, page: number, pageSize: number): Promise<MusicItem[]> {
     try {
       const url = `${legacySearchUrl}?w=${encodeURIComponent(keyword)}&format=json&n=${pageSize}&p=${page}&cr=1&g_tk=5381`
-      const data = await this.requestJson(url, {
-        headers: {
-          Referer: 'https://y.qq.com/',
-          ...(this.cookie ? { Cookie: this.cookie } : {})
-        }
-      })
+      const data = await this.requestJson(url, { headers: this.qqHeaders() })
       return normalizeQQClientSearchResult(data)
     } catch {
       return []
@@ -311,83 +280,69 @@ export class QQProvider implements MusicProvider {
     const aggregated = await aggregatorSearch('qq', keyword, page, pageSize, this.requestJson)
     if (aggregated.length > 0) return aggregated
 
-    // 三个搜索接口都没结果时直接报错：以前会退化成「青花瓷 #1」这种假 id 的占位列表，
-    // 用户点进去才在取直链时报错，反而更难理解
     throw new Error('QQ音乐搜索暂时不可用，可以试试「#网易点歌 歌名」或稍后再试')
   }
 
-  private async resolvePlayable(item: MusicItem): Promise<MusicPlayable> {
+  private async resolvePlayable(item: MusicItem): Promise<{ playable: MusicPlayable, cacheable: boolean }> {
     const track = item.raw as QQSearchSong | undefined
     try {
-      const data = await this.requestJson(musicuUrl, {
-        method: 'POST',
-        body: JSON.stringify(buildQQVkeyBody(item.id, track?.file)),
-        headers: {
-          'Content-Type': 'application/json',
-          Referer: 'https://y.qq.com/',
-          ...(this.cookie ? { Cookie: this.cookie } : {})
-        }
-      })
+      const data = await this.postMusicu(buildQQVkeyBody(item.id, track?.file))
       const audioUrl = pickQQPlayableUrl(data)
-      if (audioUrl) return { item, audioUrl }
+      if (audioUrl) return { playable: { item, audioUrl }, cacheable: true }
     } catch {
-      // Fall back to configured temp API.
+      // Fall back to aggregator / legacy / configured temp API.
     }
 
     // 匿名 vkey 现在常返回空 purl；聚合音源能给出完整时长的直链，优先于只有 60 秒的分享直链
     const aggregatedUrl = await aggregatorAudioUrl(item, this.requestJson)
-    if (aggregatedUrl) return { item, audioUrl: aggregatedUrl }
+    if (aggregatedUrl) return { playable: { item, audioUrl: aggregatedUrl }, cacheable: true }
 
+    // 60 秒分享试听直链不固化进 10 分钟缓存，避免聚合或登录态恢复后仍继续发试听链
     const legacyUrl = buildLegacyQQShareMusicUrl(item.id)
-    if (legacyUrl) return { item, audioUrl: legacyUrl }
+    if (legacyUrl) return { playable: { item, audioUrl: legacyUrl }, cacheable: false }
 
     if (!this.tempApi) throw new Error(`QQ音乐：未获取到《${item.title}》的可播放链接（可能需要配置 Cookie 或该歌曲需付费）`)
-    const raw = item.raw as { keyword?: string, index?: number } | undefined
-    const keyword = raw?.keyword || item.title
-    const index = raw?.index || 1
     const url = this.tempApi
-      .replace('{keyword}', encodeURIComponent(keyword))
-      .replace('{index}', String(index))
+      .replace('{keyword}', encodeURIComponent(item.title))
+      .replace('{index}', '1')
 
-    const data = await fetchJson<{ music_url?: string, url?: string, data?: { music_url?: string, url?: string } }>(url)
+    const data = await this.requestJson<{ music_url?: string, url?: string, data?: { music_url?: string, url?: string } }>(url)
     const audioUrl = data.music_url || data.url || data.data?.music_url || data.data?.url
 
     return {
-      item,
-      audioUrl: requirePlayableUrl(audioUrl)
+      playable: {
+        item,
+        audioUrl: requirePlayableUrl(audioUrl)
+      },
+      cacheable: true
     }
   }
 
   async getPlayable(item: MusicItem): Promise<MusicPlayable> {
-    const cached = readPlayableCache(item)
+    const key = playableCacheKey(item, this.cookieTag)
+    const cached = playableCache.get(key)
     if (cached) return { item, audioUrl: cached }
-    const playable = await this.resolvePlayable(item)
-    writePlayableCache(item, playable.audioUrl)
+    const { playable, cacheable } = await this.resolvePlayable(item)
+    if (cacheable) playableCache.set(key, playable.audioUrl)
     return playable
   }
 
   async getLyrics(item: MusicItem): Promise<string[]> {
-    const url = `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(item.id)}&format=json&nobase64=0`
-    const data = await this.requestJson<{ lyric?: string, trans?: string }>(url, {
-      headers: {
-        Referer: 'https://y.qq.com/',
-        ...(this.cookie ? { Cookie: this.cookie } : {})
-      }
-    })
-    const lyric = decodeQQLyric(data.lyric)
-    const trans = decodeQQLyric(data.trans)
-    // 原文/翻译分段返回, 由发送侧各自转发(云崽行为).
-    return [lyric, trans].filter((value): value is string => Boolean(value?.trim()))
+    try {
+      const url = `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(item.id)}&format=json&nobase64=0`
+      const data = await this.requestJson<{ lyric?: string, trans?: string }>(url, { headers: this.qqHeaders() })
+      const lyric = decodeQQLyric(data.lyric)
+      const trans = decodeQQLyric(data.trans)
+      // 原文/翻译分段返回, 由发送侧各自转发(云崽行为).
+      return [lyric, trans].filter((value): value is string => Boolean(value?.trim()))
+    } catch (error) {
+      throw providerError('QQ音乐', error)
+    }
   }
 
   async checkCookie() {
     if (!this.cookie.trim()) return { ok: false, message: '未配置 Cookie' }
-    const data = await this.requestJson<unknown>(profileUrl, {
-      headers: {
-        Referer: 'https://y.qq.com/',
-        Cookie: this.cookie
-      }
-    })
+    const data = await this.requestJson<unknown>(profileUrl, { headers: this.qqHeaders() })
     const uin = parseQQCookieUin(this.cookie)
     return normalizeQQCookieStatus(data, uin ? await this.isVip(uin) : undefined)
   }
@@ -395,16 +350,9 @@ export class QQProvider implements MusicProvider {
   /** QQ 音乐 VIP 判定, 失败按非 VIP 处理(状态回显不应因 VIP 查询失败而报错). */
   async isVip(uin: string) {
     try {
-      const data = await this.requestJson<{ req_0?: { code?: string | number, data?: { infoMap?: Record<string, { iVipFlag?: number, iSuperVip?: number, iNewVip?: number, iNewSuperVip?: number }> } } }>(musicuUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          ...(this.cookie ? { Cookie: this.cookie } : {})
-        },
-        body: JSON.stringify({
-          comm: { cv: 4747474, ct: 24, format: 'json', inCharset: 'utf-8', outCharset: 'utf-8', notice: 0, platform: 'yqq.json', needNewCode: 1, uin: 0, g_tk_new_20200303: 5381, g_tk: 5381 },
-          req_0: { module: 'userInfo.VipQueryServer', method: 'SRFVipQuery_V2', param: { uin_list: [uin] } }
-        })
+      const data = await this.postMusicu<{ req_0?: { code?: string | number, data?: { infoMap?: Record<string, { iVipFlag?: number, iSuperVip?: number, iNewVip?: number, iNewSuperVip?: number }> } } }>({
+        comm: { cv: 4747474, ct: 24, format: 'json', inCharset: 'utf-8', outCharset: 'utf-8', notice: 0, platform: 'yqq.json', needNewCode: 1, uin: 0, g_tk_new_20200303: 5381, g_tk: 5381 },
+        req_0: { module: 'userInfo.VipQueryServer', method: 'SRFVipQuery_V2', param: { uin_list: [uin] } }
       })
       if (String(data.req_0?.code ?? '0') !== '0') return false
       const info = data.req_0?.data?.infoMap?.[uin]
@@ -426,29 +374,21 @@ export class QQProvider implements MusicProvider {
     return uin
   }
 
-  private async requestMusicu<T>(req: Record<string, unknown>, uin: string) {
-    return this.requestJson<T>(musicuUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Referer: 'https://y.qq.com/',
-        ...(this.cookie ? { Cookie: this.cookie } : {})
+  private requestMusicu<T>(req: Record<string, unknown>, uin: string) {
+    return this.postMusicu<T>({
+      comm: {
+        g_tk: 5381,
+        uin,
+        format: 'json',
+        ct: 20,
+        cv: 1803,
+        platform: 'wk_v17',
+        guid: crypto.createHash('md5').update(String(Date.now())).digest('hex'),
+        tmeLoginType: 2,
+        psrf_qqunionid: '',
+        authst: qqCookieMusicKey(this.cookie) ?? ''
       },
-      body: JSON.stringify({
-        comm: {
-          g_tk: 5381,
-          uin,
-          format: 'json',
-          ct: 20,
-          cv: 1803,
-          platform: 'wk_v17',
-          guid: crypto.createHash('md5').update(String(Date.now())).digest('hex'),
-          tmeLoginType: 2,
-          psrf_qqunionid: '',
-          authst: qqCookieMusicKey(this.cookie) ?? ''
-        },
-        ...req
-      })
+      ...req
     })
   }
 
@@ -495,7 +435,7 @@ export class QQProvider implements MusicProvider {
       return normalizeQQTracks(data.req_0?.data?.tracks)
     }
 
-    const uin = this.requirePersonalizedCookie('每日推荐')
+    const uin = this.requirePersonalizedCookie('随机推荐')
     const feed = await this.requestMusicu<{ req_0?: { code?: string | number, data?: { v_shelf?: Array<{ style?: number, v_niche?: Array<{ v_card?: Array<{ id?: number | string }> }> }> } } }>({
       req_0: { module: 'recommend.RecommendFeedServer', method: 'get_recommend_feed', param: { direction: 1, page: 1, v_cache: [], v_uniq: [], s_num: 0 } }
     }, uin)

@@ -3,14 +3,14 @@ import { logger } from 'node-karin'
 import type { MusicItem, MusicPlayable, MusicProvider } from '@/music/types'
 import { fetchJson } from '@/services/http'
 
-import { isPlayableAudioUrl, normalizeDuration, providerError, requirePlayableUrl } from './helpers'
+import { isPlayableAudioUrl, normalizeDuration, providerError, requirePlayableUrl, type RequestJson } from './helpers'
 import { aggregatorAudioUrl, aggregatorSearch } from './aggregator'
 
 type NeteaseProviderOptions = {
   baseUrl: string
   cookie?: string
   highQuality?: boolean
-  fetchJson?: <T = unknown>(url: string, options?: Parameters<typeof fetchJson>[1]) => Promise<T>
+  fetchJson?: RequestJson
 }
 
 type NeteaseSearchSong = {
@@ -57,6 +57,7 @@ export class NeteaseProvider implements MusicProvider {
 
   private async searchUnsafe(keyword: string, page: number, pageSize: number): Promise<MusicItem[]> {
     const offset = Math.max(0, page - 1) * pageSize
+    let nativeError: unknown
 
     try {
       if (isOfficialNeteaseApiBase(this.baseUrl)) {
@@ -84,11 +85,15 @@ export class NeteaseProvider implements MusicProvider {
         const items = (data.result?.songs ?? []).map(song => this.toItem(song))
         if (items.length > 0) return items
       }
-    } catch {
-      // 原生搜索失败时交给聚合音源
+    } catch (error) {
+      // 原生搜索失败时交给聚合音源；聚合也没结果再抛原始错误，避免掩盖断网/接口异常
+      nativeError = error
     }
 
-    return aggregatorSearch('netease', keyword, page, pageSize, this.requestJson)
+    const aggregated = await aggregatorSearch('netease', keyword, page, pageSize, this.requestJson)
+    if (aggregated.length > 0) return aggregated
+    if (nativeError) throw nativeError
+    return []
   }
 
   async getPlayable(item: MusicItem): Promise<MusicPlayable> {
@@ -114,13 +119,23 @@ export class NeteaseProvider implements MusicProvider {
       }
     }
 
-    // fee: 0 免费 / 1 VIP / 4 付费专辑 / 8 低音质免费。免费的直链不必探测，省一次请求
-    const fee = Number((item.raw as { fee?: number } | undefined)?.fee ?? 0)
-    const fallbackUsable = fallbackUrl && (fee === 0 || await isPlayableAudioUrl(fallbackUrl))
+    // 聚合搜索带回来的曲目已经附带了可用直链，优先校验使用，不再被缺省 fee=0 的 outer/url 抢先短路
+    const raw = item.raw as { fee?: number, aggregator?: boolean, aggregatorUrl?: string } | undefined
+    if (raw?.aggregatorUrl) {
+      const aggregatedUrl = await aggregatorAudioUrl(item, this.requestJson)
+      if (aggregatedUrl && await isPlayableAudioUrl(aggregatedUrl)) return { item, audioUrl: aggregatedUrl }
+    }
+
+    // fee: 0 免费 / 1 VIP / 4 付费专辑 / 8 低音质免费。原生搜索且明确免费的直链不必探测，省一次请求
+    const fee = Number(raw?.fee ?? 0)
+    const canTrustFallback = !raw?.aggregator && fee === 0
+    const fallbackUsable = fallbackUrl && (canTrustFallback || await isPlayableAudioUrl(fallbackUrl))
     if (fallbackUrl && fallbackUsable) return { item, audioUrl: fallbackUrl }
 
-    const aggregatedUrl = await aggregatorAudioUrl(item, this.requestJson)
-    if (aggregatedUrl && await isPlayableAudioUrl(aggregatedUrl)) return { item, audioUrl: aggregatedUrl }
+    if (!raw?.aggregatorUrl) {
+      const aggregatedUrl = await aggregatorAudioUrl(item, this.requestJson)
+      if (aggregatedUrl && await isPlayableAudioUrl(aggregatedUrl)) return { item, audioUrl: aggregatedUrl }
+    }
 
     if (fallbackUrl) {
       // 会员/版权歌的 outer/url 会跳到 404 页面。但平台 ID 卡（type=163）根本不需要直链，
@@ -149,9 +164,13 @@ export class NeteaseProvider implements MusicProvider {
   }
 
   async getLyrics(item: MusicItem): Promise<string[]> {
-    const data = await this.requestJson<{ lrc?: { lyric?: string }, tlyric?: { lyric?: string } }>(`${this.baseUrl}/lyric?id=${encodeURIComponent(item.id)}`)
-    // 原文和翻译都给, 发送侧各自转发(云崽行为).
-    return [data.lrc?.lyric, data.tlyric?.lyric].filter((value): value is string => Boolean(value?.trim()))
+    try {
+      const data = await this.requestJson<{ lrc?: { lyric?: string }, tlyric?: { lyric?: string } }>(`${this.baseUrl}/lyric?id=${encodeURIComponent(item.id)}`)
+      // 原文和翻译都给, 发送侧各自转发(云崽行为).
+      return [data.lrc?.lyric, data.tlyric?.lyric].filter((value): value is string => Boolean(value?.trim()))
+    } catch (error) {
+      throw providerError('网易云', error)
+    }
   }
 
   async checkCookie() {

@@ -34,7 +34,15 @@ describe('sendWithMediaRetry', () => {
   })
 
   it('downloads images inside fake forward nodes and retries with local files', async () => {
-    const send = vi.fn(async (_payload?: unknown) => ({ messageId: 'ok' }) as unknown)
+    let retriedImageSize: number | undefined
+    const send = vi.fn(async (payload?: unknown) => {
+      const forwarded = payload as Array<{ message?: Array<{ file?: string }> }> | undefined
+      const file = forwarded?.[0]?.message?.[1]?.file
+      if (file && !/^https?:/.test(file)) {
+        retriedImageSize = fs.statSync(file).size
+      }
+      return { messageId: 'ok' } as unknown
+    })
     send.mockRejectedValueOnce(new Error('risk control'))
     const nodes = [{
       type: 'node',
@@ -59,8 +67,9 @@ describe('sendWithMediaRetry', () => {
     const image = retried[0]?.message?.[1] as { file?: string }
     expect(image.file).toMatch(/\.jpg$/)
     expect(image.file).not.toMatch(/^https?:/)
-    // 本地副本必须被追加随机字节, 否则 QQ 侧 hash 不变仍然会被风控.
-    expect(fs.statSync(image.file as string).size).toBe(2053)
+    // 本地副本在发送时必须已追加随机字节（否则 QQ 侧 hash 不变仍会风控），发完后及时清理临时文件。
+    expect(retriedImageSize).toBe(2053)
+    expect(fs.existsSync(image.file as string)).toBe(false)
   })
 
   it('falls back to cache-busted urls when localizing fails', async () => {

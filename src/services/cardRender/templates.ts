@@ -1,6 +1,3 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-
 import { createDocument } from './styles'
 import {
   compactText,
@@ -17,17 +14,9 @@ import {
 
 export { buildMusicListCardHtml } from './musicListCard'
 
-const h = createElement
-
 const iconText = (item: HelpCardItem) => compactText(item.icon || item.title.replace(/^#?/, '').trim().slice(0, 2) || '?', 2)
 
-const decorNodes = (watermark: string) => [
-  h('div', { key: 'dots', className: 'dot-matrix', 'aria-hidden': 'true' },
-    Array.from({ length: 9 }, (_, index) => h('span', { key: index }))
-  ),
-  h('div', { key: 'corner', className: 'corner-code', 'aria-hidden': 'true' }, 'SYS.32.91'),
-  h('div', { key: 'watermark', className: 'guide-watermark', 'aria-hidden': 'true' }, watermark)
-]
+const dotMatrixHtml = `<div class="dot-matrix" aria-hidden="true">${'<span></span>'.repeat(9)}</div>`
 
 export const renderTemplateHtml = ({
   eyebrow,
@@ -37,33 +26,29 @@ export const renderTemplateHtml = ({
   watermark = hero,
   body,
   footer,
-  width = 920,
-  useDarkTheme = false
-}: TemplateHtmlOptions) => createDocument(renderToStaticMarkup(
-  h('main', { id: 'container', 'data-template-engine': 'react-static' },
-    h('section', { className: 'hira-render-shell' },
-      ...decorNodes(watermark),
-      h('div', { className: 'render-content' },
-        h('header', { className: 'render-header' },
-          h('div', null,
-            h('div', { className: 'system-line' },
-              h('span', { className: 'system-dot' }),
-              eyebrow
-            ),
-            h('h1', { className: 'hero-word' }, hero)
-          ),
-          h('div', { className: 'module-meta' },
-            h('span', { className: 'header-label' }, 'CURRENT MODULE'),
-            h('div', { className: 'module-title' }, title),
-            subtitle ? h('div', { className: 'module-subtitle' }, subtitle) : null
-          )
-        ),
-        h('div', { dangerouslySetInnerHTML: { __html: body } }),
-        footer ? h('footer', { className: 'render-footer' }, footer) : null
-      )
-    )
-  )
-), width, useDarkTheme)
+  width = 920
+}: TemplateHtmlOptions) => createDocument(`<main id="container" data-template-engine="html-static">
+  <section class="hira-render-shell">
+    ${dotMatrixHtml}
+    <div class="corner-code" aria-hidden="true">SYS.32.91</div>
+    <div class="guide-watermark" aria-hidden="true">${escapeHtml(watermark)}</div>
+    <div class="render-content">
+      <header class="render-header">
+        <div>
+          <div class="system-line"><span class="system-dot"></span>${escapeHtml(eyebrow)}</div>
+          <h1 class="hero-word">${escapeHtml(hero)}</h1>
+        </div>
+        <div class="module-meta">
+          <span class="header-label">CURRENT MODULE</span>
+          <div class="module-title">${escapeHtml(title)}</div>
+          ${subtitle ? `<div class="module-subtitle">${escapeHtml(subtitle)}</div>` : ''}
+        </div>
+      </header>
+      <div>${body}</div>
+      ${footer ? `<footer class="render-footer">${escapeHtml(footer)}</footer>` : ''}
+    </div>
+  </section>
+</main>`, width)
 
 const sectionColors = ['#2563eb', '#f31260', '#0d9488', '#7c3aed', '#d97706']
 

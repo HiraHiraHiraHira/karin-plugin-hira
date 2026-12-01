@@ -5,17 +5,18 @@ import type { ResolverConfig } from '@/types/config'
 import { isLikelyVideoUrl, resolveByGeneralApis } from './general'
 import { logResolverStage } from './resolverLog'
 import type { ResolvedPost, ResolverFailure, ResolverResult, ResolverVideo } from './types'
+import { hostnameOf } from './url'
+import {
+  asRecord,
+  extractBalancedJson as extractBalancedJsonFrom,
+  matchesHost,
+  resolverFailure,
+  toFiniteNumber as normalizeNumber
+} from './utils'
 
-const failure = (reason: string): ResolverFailure => ({
-  platform: 'douyin',
-  displayName: '抖音',
-  ok: false,
-  reason
-})
+const failure = (reason: string): ResolverFailure => resolverFailure('douyin', '抖音', reason)
 
-const asObject = (value: unknown): Record<string, any> | undefined => {
-  return typeof value === 'object' && value !== null ? value as Record<string, any> : undefined
-}
+const asObject = (value: unknown): Record<string, any> | undefined => asRecord(value)
 
 const firstUrl = (value: unknown) => {
   if (typeof value === 'string' && value.trim()) return value
@@ -55,18 +56,9 @@ const validDouyinQualities = new Set<DouyinQuality>(['adapt', '540p', '720p', '1
 const douyinQualityPriority = ['4k', '2k', '1080p', '720p', '540p'] as const
 type FixedDouyinQuality = typeof douyinQualityPriority[number]
 
-const isFixedDouyinQuality = (value: string): value is FixedDouyinQuality => {
-  return douyinQualityPriority.includes(value as FixedDouyinQuality)
-}
-
 const normalizeQuality = (value: unknown): DouyinQuality => {
   const quality = String(value || '1080p').toLowerCase()
   return validDouyinQualities.has(quality as DouyinQuality) ? quality as DouyinQuality : '1080p'
-}
-
-const normalizeNumber = (value: unknown, fallback: number) => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
 }
 
 const normalizeBytes = (value: unknown) => {
@@ -153,13 +145,11 @@ const selectDouyinBitRateUrl = (bitRates: unknown, quality: DouyinQuality) => {
   }
 
   const targetIndex = douyinQualityPriority.indexOf(quality)
-  const targetLevels = isFixedDouyinQuality(quality)
-    ? [
-        quality,
-        ...douyinQualityPriority.slice(targetIndex + 1),
-        ...douyinQualityPriority.slice(0, targetIndex).reverse()
-      ]
-    : douyinQualityPriority
+  const targetLevels: readonly FixedDouyinQuality[] = [
+    quality,
+    ...douyinQualityPriority.slice(targetIndex + 1),
+    ...douyinQualityPriority.slice(0, targetIndex).reverse()
+  ]
 
   for (const level of targetLevels) {
     const url = firstPlayAddrVideoUrl(videosByQuality.get(level)?.[0]?.play_addr, quality)
@@ -176,31 +166,43 @@ const selectDouyinVideoUrl = (video: Record<string, any>, quality: DouyinQuality
     || firstPlayAddrVideoUrl(video.download_addr, quality)
 }
 
-const createDouyinDetailUrl = (awemeId: string) => {
-  const url = new URL('https://www.douyin.com/aweme/v1/web/aweme/detail/')
-  url.searchParams.set('device_platform', 'webapp')
-  url.searchParams.set('aid', '6383')
-  url.searchParams.set('channel', 'channel_pc_web')
-  url.searchParams.set('aweme_id', awemeId)
-  url.searchParams.set('pc_client_type', '1')
-  url.searchParams.set('version_code', '190500')
-  url.searchParams.set('version_name', '19.5.0')
-  url.searchParams.set('cookie_enabled', 'true')
-  url.searchParams.set('screen_width', '1344')
-  url.searchParams.set('screen_height', '756')
-  url.searchParams.set('browser_language', 'zh-CN')
-  url.searchParams.set('browser_platform', 'Win32')
-  url.searchParams.set('browser_name', 'Firefox')
-  url.searchParams.set('browser_version', '118.0')
-  url.searchParams.set('browser_online', 'true')
-  url.searchParams.set('engine_name', 'Gecko')
-  url.searchParams.set('engine_version', '109.0')
-  url.searchParams.set('os_name', 'Windows')
-  url.searchParams.set('os_version', '10')
-  url.searchParams.set('cpu_core_num', '16')
-  url.searchParams.set('platform', 'PC')
+const DOUYIN_WEBAPP_PARAMS: Record<string, string> = {
+  device_platform: 'webapp',
+  aid: '6383',
+  channel: 'channel_pc_web',
+  pc_client_type: '1',
+  version_code: '190500',
+  version_name: '19.5.0',
+  cookie_enabled: 'true',
+  browser_language: 'zh-CN',
+  browser_platform: 'Win32',
+  browser_name: 'Firefox',
+  browser_online: 'true',
+  engine_name: 'Gecko',
+  os_name: 'Windows',
+  os_version: '10',
+  platform: 'PC'
+}
+
+const buildDouyinWebappUrl = (base: string, extra: Record<string, string>) => {
+  const url = new URL(base)
+  for (const [key, value] of Object.entries({ ...DOUYIN_WEBAPP_PARAMS, ...extra })) {
+    url.searchParams.set(key, value)
+  }
   return url.toString()
 }
+
+const createDouyinDetailUrl = (awemeId: string) => buildDouyinWebappUrl(
+  'https://www.douyin.com/aweme/v1/web/aweme/detail/',
+  {
+    aweme_id: awemeId,
+    screen_width: '1344',
+    screen_height: '756',
+    browser_version: '118.0',
+    engine_version: '109.0',
+    cpu_core_num: '16'
+  }
+)
 
 export const extractDouyinAwemeId = (url: string) => {
   try {
@@ -275,30 +277,15 @@ const createDouyinLiveUrl = (roomId: string, via: 'enter' | 'reflow', msToken = 
     if (msToken) reflow.searchParams.set('msToken', msToken)
     return reflow.toString()
   }
-  const url = new URL('https://live.douyin.com/webcast/room/web/enter/')
-  url.searchParams.set('device_platform', 'webapp')
-  url.searchParams.set('aid', '6383')
-  url.searchParams.set('channel', 'channel_pc_web')
-  url.searchParams.set('pc_client_type', '1')
-  url.searchParams.set('version_code', '190500')
-  url.searchParams.set('version_name', '19.5.0')
-  url.searchParams.set('cookie_enabled', 'true')
-  url.searchParams.set('screen_width', '1920')
-  url.searchParams.set('screen_height', '1080')
-  url.searchParams.set('browser_language', 'zh-CN')
-  url.searchParams.set('browser_platform', 'Win32')
-  url.searchParams.set('browser_name', 'Firefox')
-  url.searchParams.set('browser_version', '124.0')
-  url.searchParams.set('browser_online', 'true')
-  url.searchParams.set('engine_name', 'Gecko')
-  url.searchParams.set('engine_version', '122.0.0.0')
-  url.searchParams.set('os_name', 'Windows')
-  url.searchParams.set('os_version', '10')
-  url.searchParams.set('cpu_core_num', '12')
-  url.searchParams.set('device_memory', '8')
-  url.searchParams.set('platform', 'PC')
-  url.searchParams.set('web_rid', roomId)
-  return url.toString()
+  return buildDouyinWebappUrl('https://live.douyin.com/webcast/room/web/enter/', {
+    screen_width: '1920',
+    screen_height: '1080',
+    browser_version: '124.0',
+    engine_version: '122.0.0.0',
+    cpu_core_num: '12',
+    device_memory: '8',
+    web_rid: roomId
+  })
 }
 
 /**
@@ -410,35 +397,10 @@ export const normalizeDouyinDetail = (
   }
 }
 
-/**
- * 从 marker 之后第一个 `{` 起做括号深度扫描,返回配平的 JSON 对象串.
- * `aweme_detail` 里必然有嵌套对象(bit_rate/play_addr 等),固定长度或非贪婪正则
- * 都只能截到内层 `}`,因此必须按深度计数;字符串内的括号与转义引号不算结构.
- */
 const extractBalancedJson = (text: string, marker: string): string | undefined => {
   const markerIndex = text.indexOf(marker)
   if (markerIndex < 0) return undefined
-  const start = text.indexOf('{', markerIndex + marker.length)
-  if (start < 0) return undefined
-
-  let depth = 0
-  let inString = false
-  for (let index = start; index < text.length; index += 1) {
-    const char = text[index]
-    if (inString) {
-      // 反斜杠转义下一个字符,避免把 \" 当成字符串结束
-      if (char === '\\') index += 1
-      else if (char === '"') inString = false
-      continue
-    }
-    if (char === '"') inString = true
-    else if (char === '{') depth += 1
-    else if (char === '}') {
-      depth -= 1
-      if (depth === 0) return text.slice(start, index + 1)
-    }
-  }
-  return undefined
+  return extractBalancedJsonFrom(text, markerIndex + marker.length)
 }
 
 /**
@@ -473,7 +435,7 @@ export const normalizeDouyinSsrHtml = (
 }
 
 const expandShortUrl = async (url: string) => {
-  if (!url.includes('v.douyin.com')) return url
+  if (!matchesHost(hostnameOf(url), 'v.douyin.com')) return url
   return resolveResolverRedirectUrl(url)
 }
 
@@ -627,5 +589,5 @@ export const resolveDouyin = async (
     url: finalUrl,
     extra: { source: 'general-api' }
   })
-  return resolveByGeneralApis('抖音', finalUrl, generalApis)
+  return resolveByGeneralApis('抖音', finalUrl, generalApis, { platform: 'douyin', pageUrl: finalUrl })
 }

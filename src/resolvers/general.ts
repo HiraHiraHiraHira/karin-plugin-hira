@@ -5,8 +5,8 @@ import { dedupeImageUrls } from './media'
 import { resolvePipixia } from './pipixia'
 import type { ResolvedPost, ResolverFailure, ResolverPlatform, ResolverResult, RichContentBlock } from './types'
 import { hostnameOf } from './url'
+import { asRecord, matchesHost, resolverFailure, uniqueStrings } from './utils'
 
-type UnknownObject = Record<string, unknown>
 export type GeneralNormalizeOptions = {
   platform?: ResolverPlatform
   pageUrl?: string
@@ -14,22 +14,15 @@ export type GeneralNormalizeOptions = {
 
 type GeneralFetchJson = (url: string) => Promise<unknown>
 
-const failure = (displayName: string, reason: string, platform: ResolverPlatform = 'general'): ResolverFailure => ({
-  platform,
-  displayName,
-  ok: false,
-  reason
-})
-
-const asObject = (value: unknown): UnknownObject | undefined => {
-  return typeof value === 'object' && value !== null ? value as UnknownObject : undefined
-}
+const failure = (displayName: string, reason: string, platform: ResolverPlatform = 'general'): ResolverFailure => (
+  resolverFailure(platform, displayName, reason)
+)
 
 const stringValues = (value: unknown): string[] => {
   if (typeof value === 'string' && value.trim()) return [value.trim()]
   if (Array.isArray(value)) return value.flatMap(stringValues)
 
-  const item = asObject(value)
+  const item = asRecord(value)
   if (!item) return []
   return [
     item.url,
@@ -54,15 +47,6 @@ const firstString = (...values: unknown[]) => {
   return undefined
 }
 
-const uniqueStrings = (values: string[]) => {
-  const seen = new Set<string>()
-  return values.filter(value => {
-    if (seen.has(value)) return false
-    seen.add(value)
-    return true
-  })
-}
-
 export const isLikelyVideoUrl = (url: string) => {
   const normalized = url.toLowerCase()
   return !(
@@ -78,17 +62,17 @@ export const normalizeGeneralApiResponse = (
   options: GeneralNormalizeOptions = {}
 ): ResolvedPost | ResolverFailure => {
   const platform = options.platform || 'general'
-  const root = asObject(payload)
+  const root = asRecord(payload)
   if (!root) return failure(displayName, 'empty response', platform)
 
   const code = root.code
   if ([-2, -1, 400, 404, 500].includes(Number(code))) return failure(displayName, `api failed: ${String(code)}`, platform)
 
-  const data = asObject(root.data)
+  const data = asRecord(root.data)
   if (!data) return failure(displayName, 'empty data', platform)
 
-  const authorObject = asObject(data.author)
-  const userObject = asObject(data.user)
+  const authorObject = asRecord(data.author)
+  const userObject = asRecord(data.user)
   const title = firstString(data.title, data.name)
   const description = firstString(data.desc, data.description, data.content, data.text, data.summary)
   const author = firstString(
@@ -201,8 +185,6 @@ export const resolveByGeneralApis = async (
   return lastFailure
 }
 
-const isHost = (hostname: string, domain: string) => hostname === domain || hostname.endsWith(`.${domain}`)
-
 export type GeneralResolveDeps = {
   /** 短链展开失败不应该让解析整体失败，调用方传入可注入的实现便于测试。 */
   expandShortUrl?: (url: string) => Promise<string>
@@ -214,7 +196,7 @@ export type GeneralResolveDeps = {
  */
 export const normalizeXiguaUrl = async (url: string, expand: (url: string) => Promise<string>) => {
   const hostname = hostnameOf(url) || ''
-  if (!isHost(hostname, 'ixigua.com')) return url
+  if (!matchesHost(hostname, 'ixigua.com')) return url
 
   let target = url
   if (hostname.startsWith('v.')) {
@@ -237,12 +219,12 @@ type GeneralPlatform = {
 /** 域名决定展示名：通用平台此前一律显示「通用解析」，和 R 插件的「识别：西瓜」不符。 */
 const generalPlatformOf = (url: string): GeneralPlatform => {
   const hostname = hostnameOf(url) || ''
-  if (isHost(hostname, 'pipix.com')) return { displayName: '皮皮虾', resolveNative: resolvePipixia }
-  if (isHost(hostname, 'acfun.cn')) return { displayName: 'AcFun', resolveNative: resolveAcfun }
-  if (isHost(hostname, 'ixigua.com')) return { displayName: '西瓜' }
-  if (isHost(hostname, 'pipigx.com')) return { displayName: '皮皮搞笑' }
-  if (isHost(hostname, 'xsj.qq.com')) return { displayName: 'QQ小世界' }
-  if (isHost(hostname, 'okjike.com')) return { displayName: '即刻' }
+  if (matchesHost(hostname, 'pipix.com')) return { displayName: '皮皮虾', resolveNative: resolvePipixia }
+  if (matchesHost(hostname, 'acfun.cn')) return { displayName: 'AcFun', resolveNative: resolveAcfun }
+  if (matchesHost(hostname, 'ixigua.com')) return { displayName: '西瓜' }
+  if (matchesHost(hostname, 'pipigx.com')) return { displayName: '皮皮搞笑' }
+  if (matchesHost(hostname, 'xsj.qq.com')) return { displayName: 'QQ小世界' }
+  if (matchesHost(hostname, 'okjike.com')) return { displayName: '即刻' }
   return { displayName: '通用解析' }
 }
 

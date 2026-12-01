@@ -133,7 +133,10 @@ export const acquireSummarySlot = (requesterKey: string) => {
   rateStates.set(requesterKey, state)
   enforceRateStateLimit()
   activeRequests += 1
+  let released = false
   return () => {
+    if (released) return
+    released = true
     activeRequests = Math.max(0, activeRequests - 1)
   }
 }
@@ -172,25 +175,26 @@ export type SummaryResult = {
 }
 
 export const summarizeUrl = async (url: string, requesterKey = 'admin'): Promise<SummaryResult> => {
-  if (!Config.ai.summaryEnabled) throw new Error('网页总结未开启')
-  if (!Config.ai.apiKey.trim()) throw new Error('未配置 AI API Key，无法总结')
+  const ai = Config.ai
+  if (!ai.summaryEnabled) throw new Error('网页总结未开启')
+  if (!ai.apiKey.trim()) throw new Error('未配置 AI API Key，无法总结')
 
   const release = acquireSummarySlot(requesterKey)
   try {
     const text = await readWebPageText(url)
 
-    const endpoint = `${Config.ai.apiBaseUrl.replace(/\/$/, '')}/chat/completions`
+    const endpoint = `${ai.apiBaseUrl.replace(/\/$/, '')}/chat/completions`
     const payload = await fetchJson<{
       choices?: Array<{ message?: { content?: string } }>
     }>(endpoint, {
       timeoutMs: 60_000,
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${Config.ai.apiKey}`,
+        Authorization: `Bearer ${ai.apiKey}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: Config.ai.model,
+        model: ai.model,
         messages: [
           { role: 'system', content: summaryPrompt },
           { role: 'user', content: `链接：${url}\n\n<webpage_content>\n${text}\n</webpage_content>` }
@@ -203,7 +207,7 @@ export const summarizeUrl = async (url: string, requesterKey = 'admin'): Promise
     if (!summary) throw new Error('AI 接口没有返回总结')
 
     return {
-      model: Config.ai.model,
+      model: ai.model,
       charCount: text.length,
       readingMinutes: Math.max(1, Math.round(text.length / 500)),
       content: summary

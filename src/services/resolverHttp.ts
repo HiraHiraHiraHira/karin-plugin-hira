@@ -10,7 +10,7 @@ import {
 
 const withResolverProxy = (options: FetchJsonOptions = {}): FetchJsonOptions => ({
   ...options,
-  proxy: Config.resolver.proxy.trim() || undefined
+  proxy: options.proxy !== undefined ? options.proxy : (Config.resolver.proxy.trim() || undefined)
 })
 
 export const fetchResolverJson = <T = unknown>(url: string, options: FetchJsonOptions = {}) => (

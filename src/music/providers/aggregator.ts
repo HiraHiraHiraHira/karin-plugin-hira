@@ -1,6 +1,8 @@
 import { Config } from '@/config'
-import { fetchJson } from '@/services/http'
 import type { MusicItem, MusicSource } from '@/music/types'
+import { fetchJson } from '@/services/http'
+
+import { TtlCache, type RequestJson } from './helpers'
 
 /**
  * txqq.pro 聚合音源：一次请求同时给搜索结果和音频直链，覆盖 QQ音乐/网易云/酷狗/酷我。
@@ -30,17 +32,12 @@ const isEnabled = () => Boolean(Config.music.api.aggregatorEnabled) && aggregato
 /** 只认标题完全一致的命中，避免兜底搜出别的歌还照发 */
 const normalizeText = (value: string) => value.toLowerCase().replace(/[\s\-_/（）()【】[\]·,，.。!！?？'"]/g, '')
 
-type RequestJson = <T = unknown>(url: string, options?: Parameters<typeof fetchJson>[1]) => Promise<T>
-
-type CacheEntry = { at: number, songs: AggregatorSong[] }
-
 /** 单次请求超时、兜底查询总预算、结果缓存：上游不稳，既别把命令拖死，也别把人家打爆 */
 const requestTimeoutMs = 5_000
 const overallBudgetMs = 6_000
-const cacheTtlMs = 120_000
-const cache = new Map<string, CacheEntry>()
+const cache = new TtlCache<AggregatorSong[]>(120_000, 200)
 
-const cacheKey = (type: string, keyword: string) => `${type}:${keyword.trim().toLowerCase()}`
+const cacheKey = (type: string, keyword: string, page: number) => `${type}:${page}:${keyword.trim().toLowerCase()}`
 
 /** 清空结果缓存（测试用，也方便排查"改了配置但结果没变"这类错觉） */
 export const resetAggregatorCache = () => cache.clear()
@@ -49,9 +46,9 @@ const request = async (keyword: string, type: string, page: number, requestJson:
   const base = aggregatorUrl()
   if (!base) return []
 
-  const key = cacheKey(type, keyword)
+  const key = cacheKey(type, keyword, page)
   const cached = cache.get(key)
-  if (cached && Date.now() - cached.at < cacheTtlMs) return cached.songs
+  if (cached) return cached
 
   const origin = new URL(base).origin
   const body = new URLSearchParams({
@@ -76,16 +73,12 @@ const request = async (keyword: string, type: string, page: number, requestJson:
 
   const songs = Array.isArray(data?.data) ? data.data : []
   // 只缓存有结果的成功响应，空结果多半是上游抖动，不固化
-  if (songs.length > 0) {
-    cache.set(key, { at: Date.now(), songs })
-    if (cache.size > 200) {
-      const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-      if (oldest) cache.delete(oldest[0])
-    }
-  }
+  if (songs.length > 0) cache.set(key, songs)
 
   return songs
 }
+
+const isAudioUrl = (value: unknown): value is string => typeof value === 'string' && /^https?:\/\//i.test(value)
 
 export const aggregatorSearch = async (source: MusicSource, keyword: string, page: number, pageSize: number, requestJson: RequestJson = fetchJson): Promise<MusicItem[]> => {
   const type = platformType[source]
@@ -111,8 +104,6 @@ export const aggregatorSearch = async (source: MusicSource, keyword: string, pag
     return []
   }
 }
-
-const isAudioUrl = (value: unknown): value is string => typeof value === 'string' && /^https?:\/\//i.test(value)
 
 /** 拿音频直链：搜索结果自带就直接用，否则按「标题 + 歌手」再查一次并要求标题对得上 */
 export const aggregatorAudioUrl = async (item: MusicItem, requestJson: RequestJson = fetchJson): Promise<string | undefined> => {
@@ -140,24 +131,27 @@ export const aggregatorAudioUrl = async (item: MusicItem, requestJson: RequestJs
   // 剩余预算算进单次请求超时，保证「已经在飞的请求」也不会突破整体预算
   const remainingBudgetTimeout = () => Math.max(1000, Math.min(requestTimeoutMs, overallBudgetMs - (Date.now() - startedAt)))
 
-  for (const keyword of keywords) {
+  const maxAttempts = 2
+  for (let kwIdx = 0; kwIdx < keywords.length; kwIdx += 1) {
+    const keyword = keywords[kwIdx]
     // 聚合音源偶发空结果（上游不稳定），重试有上限，且整体不超过预算，别把点歌拖成几十秒
-    for (let attempt = 1; attempt <= 2 && withinBudget(); attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts && withinBudget(); attempt += 1) {
+      const hasMoreTries = attempt < maxAttempts || kwIdx < keywords.length - 1
       try {
         const songs = await request(keyword, type, 1, requestJson, remainingBudgetTimeout())
         const usable = songs.filter(song => isAudioUrl(song.url))
-        const exact = usable.filter(song => normalizeText(song.title || '') === targetTitle)
+        const exact = targetTitle ? usable.filter(song => normalizeText(song.title || '') === targetTitle) : []
         // 标题带后缀的版本（「晴天 (女声独唱版)」）只在没有精确命中时才接受
-        const prefixed = usable.filter(song => normalizeText(song.title || '').startsWith(targetTitle))
+        const prefixed = targetTitle ? usable.filter(song => normalizeText(song.title || '').startsWith(targetTitle)) : []
         const candidates = exact.length > 0 ? exact : prefixed
         if (candidates.length === 0) {
-          await new Promise(resolve => setTimeout(resolve, 120))
+          if (hasMoreTries && withinBudget()) await new Promise(resolve => setTimeout(resolve, 120))
           continue
         }
 
         return (candidates.find(sameArtist) ?? candidates[0])!.url
       } catch {
-        await new Promise(resolve => setTimeout(resolve, 120))
+        if (hasMoreTries && withinBudget()) await new Promise(resolve => setTimeout(resolve, 120))
       }
     }
   }

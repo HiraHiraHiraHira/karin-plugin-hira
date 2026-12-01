@@ -1,6 +1,6 @@
-import type { RichContentBlock, RichMedia } from './types'
+import type { RichContentBlock } from './types'
 
-export type ImageQuality = NonNullable<RichMedia['quality']>
+export type ImageQuality = 'original' | 'normal' | 'thumbnail' | 'blurred'
 export type ImageDedupeOptions = {
   dedupe?: boolean
   filterLowQuality?: boolean
@@ -91,7 +91,7 @@ export const dedupeRichContentBlocks = (blocks: RichContentBlock[], options: Ima
     return blocks.filter(block => {
       if (block.type === 'text') return Boolean(block.text.trim())
       if (options.filterLowQuality === false) return Boolean(block.url.trim())
-      return isUsableImageUrl(block.url) || imageQuality(block.url) !== 'blurred'
+      return imageQuality(block.url) !== 'blurred'
     })
   }
 
@@ -110,7 +110,7 @@ export const dedupeRichContentBlocks = (blocks: RichContentBlock[], options: Ima
     const key = normalizeMediaKey(block.url)
     if (seenImages.has(key)) return false
     if (bestImageByKey.get(key) !== block.url) return false
-    if (options.filterLowQuality !== false && !isUsableImageUrl(block.url) && imageQuality(block.url) === 'blurred') return false
+    if (options.filterLowQuality !== false && imageQuality(block.url) === 'blurred') return false
     seenImages.add(key)
     return true
   })

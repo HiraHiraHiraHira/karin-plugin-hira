@@ -10,7 +10,6 @@ type PkgSpecFields = {
 const readRootPackageSpecFields = (cwd: string): PkgSpecFields | undefined => {
   try {
     const raw = fs.readFileSync(path.join(cwd, 'package.json'), 'utf-8')
-    if (!raw.includes('"dependencies"')) return undefined
     return JSON.parse(raw) as PkgSpecFields
   } catch {
     return undefined

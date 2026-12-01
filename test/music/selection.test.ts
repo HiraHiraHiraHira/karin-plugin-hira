@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldDeferSelection } from '@/music/selection'
+import { shouldDeferSelection } from '@/music/commandParser'
 
 describe('shouldDeferSelection', () => {
   it('defers bare numeric messages when no music session exists', () => {

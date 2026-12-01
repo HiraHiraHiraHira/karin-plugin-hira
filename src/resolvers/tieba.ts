@@ -1,40 +1,28 @@
 import { fetchResolverJson, fetchResolverText } from '@/services/resolverHttp'
 
 import { resolveByGeneralApis } from './general'
+import { dedupeRichContentBlocks } from './media'
 import type { ResolvedPost, ResolverFailure, ResolverResult, RichCommentBlock, RichContentBlock } from './types'
 import type { ShareCardMeta } from './url'
+import {
+  asRecord,
+  decodeHtmlEntities,
+  firstInt as firstNumber,
+  firstString,
+  pushUnique,
+  recordList,
+  resolverFailure
+} from './utils'
 
-const stripHtml = (html: string) => html
-  .replace(/<img[^>]+src="([^"]+)"[^>]*>/g, '')
-  .replace(/<[^>]+>/g, '')
-  .replace(/&nbsp;/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim()
+const imgTagRegExp = /<img\b[^>]*src=["']([^"']+)["'][^>]*>/gi
 
-const imgTagRegExp = /<img\b[^>]*src=["']([^"']+)["'][^>]*>/g
+const stripHtml = (html: string) => decodeHtmlEntities(
+  html
+    .replace(imgTagRegExp, '')
+    .replace(/<[^>]+>/g, '')
+).replace(/\s+/g, ' ').trim()
 
 const imagesFromHtml = (html: string) => [...html.matchAll(imgTagRegExp)].map(match => match[1])
-
-const firstString = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim()
-    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
-  }
-  return undefined
-}
-
-const firstNumber = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value)) return value
-    if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
-  }
-  return undefined
-}
-
-const pushUnique = (items: string[], value: unknown) => {
-  const text = firstString(value)
-  if (text && !items.includes(text)) items.push(text)
-}
 
 const htmlContentBlocks = (html: string): RichContentBlock[] => {
   const blocks: RichContentBlock[] = []
@@ -51,15 +39,7 @@ const htmlContentBlocks = (html: string): RichContentBlock[] => {
   return blocks
 }
 
-const dedupeContentBlocks = (blocks: RichContentBlock[]) => {
-  const seenImages = new Set<string>()
-  return blocks.filter(block => {
-    if (block.type === 'text') return Boolean(block.text)
-    if (seenImages.has(block.url)) return false
-    seenImages.add(block.url)
-    return true
-  })
-}
+const dedupeContentBlocks = (blocks: RichContentBlock[]) => dedupeRichContentBlocks(blocks, { filterLowQuality: false })
 
 const appendImageBlocks = (blocks: RichContentBlock[], images: unknown[]) => {
   const known = new Set(blocks.filter(block => block.type === 'image').map(block => block.url))
@@ -167,34 +147,20 @@ const contentItemImage = (item: Record<string, any>) => firstString(
 
 const contentItemVideo = (item: Record<string, any>) => firstString(item.link, item.video, item.video_url, item.videoUrl)
 
-const failure = (reason: string): ResolverFailure => ({
-  platform: 'tieba',
-  displayName: '贴吧',
-  ok: false,
-  reason
-})
+const failure = (reason: string): ResolverFailure => resolverFailure('tieba', '贴吧', reason)
 
 export const normalizeTiebaPost = (url: string, payload: unknown): ResolvedPost | ResolverFailure => {
-  const root = payload as {
-    forum?: { name?: string }
-    forum_name?: string
-    thread?: {
-      title?: string
-      author?: { name?: string }
-      content?: string
-      images?: string[]
-    }
-    posts?: Array<Record<string, any>>
-  }
-  const thread = root.thread
-  if (!thread) return failure('贴吧接口返回异常')
-  const rootObject = root as Record<string, any>
-  const threadObject = thread as Record<string, any>
-  const posts = root.posts ?? []
+  const rootObject = asRecord(payload)
+  const threadObject = asRecord(rootObject?.thread)
+  if (!rootObject || !threadObject) return failure('贴吧接口返回异常')
+
+  const threadContent = firstString(threadObject.content) || ''
+  const threadImages = Array.isArray(threadObject.images) ? threadObject.images.map(item => firstString(item)).filter((item): item is string => Boolean(item)) : []
+  const posts = recordList(rootObject.posts)
 
   const images = [
-    ...imagesFromHtml(thread.content || ''),
-    ...(thread.images ?? []),
+    ...imagesFromHtml(threadContent),
+    ...threadImages,
     ...posts.flatMap(post => postImages(post))
   ].filter(Boolean)
 
@@ -202,17 +168,17 @@ export const normalizeTiebaPost = (url: string, payload: unknown): ResolvedPost 
   // 摘要只列前 10 层，完整楼层由 commentBlocks 交给发送侧逐条转发（R 插件同样不把楼层写进正文）。
   const comments = floors.slice(0, 10).map(post => {
     const author = postAuthorName(post)
-    const text = stripHtml(post.content || '')
+    const text = stripHtml(firstString(post.content) || '')
     return text ? `${author}：${text}` : ''
   }).filter(Boolean)
-  const contentBlocks = dedupeContentBlocks(appendImageBlocks(htmlContentBlocks(thread.content || ''), thread.images ?? []))
+  const contentBlocks = dedupeContentBlocks(appendImageBlocks(htmlContentBlocks(threadContent), threadImages))
   const commentBlocks: RichCommentBlock[] = floors.map(post => ({
     author: postAuthorName(post),
     replyTo: postReplyTo(post),
     floor: postFloor(post),
     location: postLocation(post),
     time: postTime(post),
-    text: stripHtml(post.content || ''),
+    text: stripHtml(firstString(post.content) || ''),
     images: postImages(post),
     likeCount: postLikeCount(post),
     replyCount: postReplyCount(post)
@@ -223,10 +189,10 @@ export const normalizeTiebaPost = (url: string, payload: unknown): ResolvedPost 
   return {
     platform: 'tieba',
     displayName: '贴吧',
-    title: thread.title || '贴吧帖子',
-    author: thread.author?.name,
+    title: firstString(threadObject.title) || '贴吧帖子',
+    author: firstString(asRecord(threadObject.author)?.name),
     description: [
-      stripHtml(thread.content || ''),
+      stripHtml(threadContent),
       comments.length > 0 ? `热门回复\n${comments.join('\n')}` : ''
     ].filter(Boolean).join('\n\n'),
     pageUrl: url,
@@ -241,79 +207,79 @@ export const normalizeTiebaPost = (url: string, payload: unknown): ResolvedPost 
   }
 }
 
-export const normalizeHibiTiebaPost = (url: string, payload: unknown): ResolvedPost | ResolverFailure => {
-  const root = payload as {
-    forum?: { name?: string }
-    forum_name?: string
-    post_list?: Array<{
-      title?: string
-      author?: { name?: string, nickname?: string }
-      content?: Array<Record<string, any>>
-    }>
+const extractHibiContent = (content: unknown) => {
+  const texts: string[] = []
+  const images: string[] = []
+  const videos: string[] = []
+  for (const item of recordList(content)) {
+    const text = firstString(item.text)
+    if (text) texts.push(text)
+    pushUnique(images, contentItemImage(item))
+    pushUnique(videos, contentItemVideo(item))
   }
-  const posts = root.post_list ?? []
+  return { text: texts.join('\n'), images, videos }
+}
+
+export const normalizeHibiTiebaPost = (url: string, payload: unknown): ResolvedPost | ResolverFailure => {
+  const rootObject = asRecord(payload)
+  const posts = recordList(rootObject?.post_list)
   const top = posts[0]
-  if (!top) return failure('贴吧接口返回异常')
-  const rootObject = root as Record<string, any>
+  if (!rootObject || !top) return failure('贴吧接口返回异常')
 
   const images: string[] = []
   const videos: string[] = []
-
-  const normalizeContent = (content: Array<Record<string, any>> = []) => {
-    const texts: string[] = []
-    for (const item of content) {
-      if (item.text) texts.push(item.text)
-      pushUnique(images, contentItemImage(item))
-      pushUnique(videos, contentItemVideo(item))
-    }
-    return texts.join('\n')
+  const collectMedia = (extracted: ReturnType<typeof extractHibiContent>) => {
+    for (const image of extracted.images) pushUnique(images, image)
+    for (const video of extracted.videos) pushUnique(videos, video)
   }
 
-  const normalizeBlocks = (content: Array<Record<string, any>> = []) => {
+  const normalizeBlocks = (content: unknown) => {
     const blocks: RichContentBlock[] = []
-    for (const item of content) {
-      if (item.text) blocks.push({ type: 'text', text: item.text })
+    for (const item of recordList(content)) {
+      const text = firstString(item.text)
+      if (text) blocks.push({ type: 'text', text })
       const image = contentItemImage(item)
       if (image) blocks.push({ type: 'image', url: image })
     }
     return dedupeContentBlocks(blocks)
   }
 
-  const hibiPostImages = (post: Record<string, any>) => {
-    const urls: string[] = []
-    for (const item of Array.isArray(post.content) ? post.content : []) pushUnique(urls, contentItemImage(item))
-    return urls
-  }
-
-  const topText = normalizeContent(top.content)
+  const topExtracted = extractHibiContent(top.content)
+  collectMedia(topExtracted)
   const floors = posts.slice(1, MAX_TIEBA_FLOORS + 1)
+  const floorExtractions = floors.map(post => {
+    const extracted = extractHibiContent(post.content)
+    collectMedia(extracted)
+    return { post, extracted }
+  })
+
   // 摘要只列前 10 层，完整楼层由 commentBlocks 交给发送侧逐条转发。
-  const comments = floors.slice(0, 10).map(post => normalizeContent(post.content)).filter(Boolean)
+  const comments = floorExtractions.slice(0, 10).map(entry => entry.extracted.text).filter(Boolean)
   const contentBlocks = normalizeBlocks(top.content)
-  const commentBlocks: RichCommentBlock[] = floors.map(post => ({
-    author: postAuthorName(post as Record<string, any>),
-    replyTo: postReplyTo(post as Record<string, any>),
-    floor: postFloor(post as Record<string, any>),
-    location: postLocation(post as Record<string, any>),
-    time: postTime(post as Record<string, any>),
-    text: (post.content ?? []).map(item => item.text).filter(Boolean).join('\n'),
-    images: hibiPostImages(post as Record<string, any>),
-    likeCount: postLikeCount(post as Record<string, any>),
-    replyCount: postReplyCount(post as Record<string, any>)
+  const commentBlocks: RichCommentBlock[] = floorExtractions.map(({ post, extracted }) => ({
+    author: postAuthorName(post),
+    replyTo: postReplyTo(post),
+    floor: postFloor(post),
+    location: postLocation(post),
+    time: postTime(post),
+    text: extracted.text,
+    images: extracted.images,
+    likeCount: postLikeCount(post),
+    replyCount: postReplyCount(post)
   })).filter(comment => comment.text || comment.images.length > 0)
-  const tag = forumName(rootObject, top as Record<string, any>)
+  const tag = forumName(rootObject, top)
 
   return {
     platform: 'tieba',
     displayName: '贴吧',
-    title: top.title || '贴吧帖子',
-    author: top.author?.name,
+    title: firstString(top.title) || '贴吧帖子',
+    author: firstString(asRecord(top.author)?.name),
     description: [
-      topText,
+      topExtracted.text,
       comments.length > 0 ? `热门回复\n${comments.join('\n')}` : ''
     ].filter(Boolean).join('\n\n'),
     pageUrl: url,
-    videos: videos.map(url => ({ url })),
+    videos: videos.map(videoUrl => ({ url: videoUrl })),
     images,
     extras: {
       coverUrl: images[0],
@@ -380,7 +346,7 @@ export const resolveTieba = async (url: string, generalApis: string[], shareMeta
 
     try {
       const html = await fetchResolverText(url)
-      const title = stripHtml(html.match(/<title>(.*?)<\/title>/i)?.[1] || '贴吧帖子')
+      const title = stripHtml(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '贴吧帖子')
       const images = imagesFromHtml(html).slice(0, 9)
       return {
         platform: 'tieba',

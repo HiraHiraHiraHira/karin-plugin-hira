@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import { fetchResolverJson } from '@/services/resolverHttp'
 
 import type { ResolvedPost, ResolverFailure, ResolverResult, RichCommentBlock, RichContentBlock } from './types'
+import { asRecord, firstInt as commentNumber, firstString, resolverFailure } from './utils'
 
 export type XiaoheiheTargetType = 'bbs' | 'pc' | 'console' | 'mobile'
 
@@ -166,9 +167,7 @@ export const optimizeXiaoheiheImageUrl = (url: string | undefined) => {
   return url.includes('?') && !url.endsWith('\\') ? `${url}\\` : url
 }
 
-const asObject = (value: unknown): Record<string, any> | undefined => {
-  return typeof value === 'object' && value !== null ? value as Record<string, any> : undefined
-}
+const asObject = (value: unknown): Record<string, any> | undefined => asRecord(value)
 
 const stripHtml = (html: string) => {
   return html
@@ -346,12 +345,6 @@ const parseTextEntities = (linkText: unknown, cards: Record<string, XiaoheiheGam
   return { texts, images, blocks }
 }
 
-const commentNumber = (value: unknown) => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
-  return undefined
-}
-
 const normalizeComment = (comment: Record<string, any>) => {
   const user = comment.user?.username || '匿名用户'
   const location = comment.ip_location ? ` · ${comment.ip_location}` : ''
@@ -383,12 +376,7 @@ const normalizeCommentBlock = (comment: Record<string, any>): RichCommentBlock |
   return block
 }
 
-const failure = (reason: string): ResolverFailure => ({
-  platform: 'xiaoheihe',
-  displayName: '小黑盒',
-  ok: false,
-  reason
-})
+const failure = (reason: string): ResolverFailure => resolverFailure('xiaoheihe', '小黑盒', reason)
 
 export const normalizeXiaoheihePost = (
   pageUrl: string,
@@ -459,14 +447,6 @@ export const normalizeXiaoheihePost = (
       createdAt: link.create_at ? String(link.create_at) : undefined
     }
   }
-}
-
-const firstString = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim()
-    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
-  }
-  return undefined
 }
 
 const objectList = (value: unknown) => {
@@ -683,7 +663,7 @@ export const normalizeXiaoheiheGame = (
   const publisher = menuValue(game, 'publisher')
   const publishers = publisher
     ? publisher.split('/').map(item => item.trim()).filter(Boolean)
-    : (Array.isArray(game.publishers) ? game.publishers : []).map((item: any) => firstString(item?.value)).filter(Boolean)
+    : objectList(game.publishers).map(item => firstString(item.value)).filter(Boolean)
   if (publishers.length > 0) gameInfo.push(`• 发行商: ${publishers.join(', ')}`)
   if (platforms) gameInfo.push(`• 支持平台: ${platforms}`)
   const qqGroup = menuValue(game, 'qq')
@@ -736,7 +716,7 @@ export const normalizeXiaoheiheGame = (
     videos: videos.map(url => ({ url })),
     images,
     extras: {
-      coverUrl: cover,
+      coverUrl: optimizeXiaoheiheImageUrl(cover),
       contentBlocks,
       tags: nameEn ? [nameEn] : []
     }
@@ -773,11 +753,16 @@ export const resolveXiaoheihe = async (url: string, cookie = ''): Promise<Resolv
   if (!target) return failure('无法识别小黑盒链接类型')
 
   const request = buildXiaoheiheApiRequest(target.type, target.id)
-  const payload = await fetchResolverJson(`${request.url}?${toQueryString(request.params)}`, {
-    headers: {
-      Cookie: cookie
-    }
-  })
+  let payload: unknown
+  try {
+    payload = await fetchResolverJson(`${request.url}?${toQueryString(request.params)}`, {
+      headers: {
+        Cookie: cookie
+      }
+    })
+  } catch (error) {
+    return failure(error instanceof Error ? error.message : String(error))
+  }
 
   if (target.type !== 'bbs') return normalizeXiaoheiheGame(url, target.type, payload)
 

@@ -1,5 +1,5 @@
 import type { ConfigType } from '../../../types/config'
-import type { ConfigDescription, ConfigHelp, ConfigPath, ConfigRecord } from './types'
+import type { ConfigPath, ConfigRecord } from './types'
 
 export const toPathKey = (path: ConfigPath): string => {
   return path.join('.')
@@ -40,12 +40,4 @@ export const setValue = (source: ConfigType, path: ConfigPath, value: unknown): 
 export const toNumber = (value: string, fallback: number): number => {
   const numberValue = Number(value)
   return Number.isFinite(numberValue) ? numberValue : fallback
-}
-
-export const includesValue = (values: unknown, value: string): boolean => {
-  return Array.isArray(values) && values.includes(value)
-}
-
-export const isConfigHelp = (value: ConfigDescription): value is ConfigHelp => {
-  return Boolean(value && typeof value === 'object' && 'description' in value)
 }

@@ -39,6 +39,35 @@ export {
   buildXiaohongshuPreviewCardHtml
 } from './cardRender/resolverCards'
 
+const maxRetainedHtmlFilesPerCard = 20
+
+const pruneOldCardHtmlFiles = (dir: string, keepFile: string, limit = maxRetainedHtmlFilesPerCard) => {
+  try {
+    const entries = fs.readdirSync(dir)
+      .filter(entry => entry.endsWith('.html'))
+      .map(entry => {
+        const fullPath = path.join(dir, entry)
+        try {
+          return { fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs }
+        } catch {
+          return undefined
+        }
+      })
+      .filter((item): item is { fullPath: string, mtimeMs: number } => Boolean(item))
+
+    if (entries.length <= limit) return
+
+    entries.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const keepNormalized = path.resolve(keepFile)
+    for (const item of entries.slice(limit)) {
+      if (path.resolve(item.fullPath) === keepNormalized) continue
+      fs.rmSync(item.fullPath, { force: true })
+    }
+  } catch (error) {
+    logger.debug(`[${Root.pluginName}] Failed to prune card html dir ${dir}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 export const writeCardHtmlFile = (html: string, name: string) => {
   const safeName = name.replace(/[^\w.-]+/g, '_') || 'card'
   const dir = path.join(karinPathHtml, Root.pluginName, `card-${safeName}`)
@@ -51,6 +80,7 @@ export const writeCardHtmlFile = (html: string, name: string) => {
     return file
   }
   fs.writeFileSync(file, html, 'utf8')
+  pruneOldCardHtmlFiles(dir, file)
   return file
 }
 

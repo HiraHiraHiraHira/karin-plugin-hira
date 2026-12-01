@@ -1,6 +1,7 @@
 import { fetchResolverText, resolveResolverRedirectUrl } from '@/services/resolverHttp'
 
 import type { ResolvedPost, ResolverFailure, ResolverResult, RichCommentBlock, RichContentBlock } from './types'
+import { asRecord, firstInt, firstString, resolverFailure, type JsonRecord } from './utils'
 
 /**
  * 皮皮虾原生解析：R utils/pipixia-scraper.js + tools.js 2904-2976。
@@ -8,45 +9,26 @@ import type { ResolvedPost, ResolverFailure, ResolverResult, RichCommentBlock, R
  * 拿不到或无视频时由调用方降级到第三方通用接口。
  */
 
-const asObject = (value: unknown): Record<string, any> | undefined => (
-  typeof value === 'object' && value !== null ? value as Record<string, any> : undefined
-)
-
-const firstString = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim()
-    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
-  }
-  return undefined
-}
-
-const firstNumber = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value)) return value
-    if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
-  }
-  return undefined
-}
-
 const urlListFirst = (value: unknown) => {
-  const list = Array.isArray(asObject(value)?.url_list) ? asObject(value)?.url_list : []
-  return firstString(asObject(list[0])?.url)
+  const rawList = asRecord(value)?.url_list
+  const list = Array.isArray(rawList) ? rawList : []
+  return firstString(asRecord(list[0])?.url)
 }
 
 export const extractPipixiaItemId = (url: string) => url.match(/item\/(\d+)/)?.[1]
 
-export const extractPipixiaRenderData = (html: string) => {
+export const extractPipixiaRenderData = (html: string): JsonRecord | undefined => {
   const match = html.match(/<script id="RENDER_DATA" type="application\/json">([\s\S]+?)<\/script>/)
   if (!match?.[1]) return undefined
   try {
-    return JSON.parse(decodeURIComponent(match[1])) as Record<string, any>
+    return asRecord(JSON.parse(decodeURIComponent(match[1])))
   } catch {
     return undefined
   }
 }
 
 const formatCommentTime = (seconds: unknown) => {
-  const value = firstNumber(seconds)
+  const value = firstInt(seconds)
   if (value === undefined) return undefined
   const date = new Date(value * 1000)
   if (Number.isNaN(date.getTime())) return undefined
@@ -56,18 +38,19 @@ const formatCommentTime = (seconds: unknown) => {
 const commentBlocksFrom = (cells: unknown): RichCommentBlock[] => {
   const list = Array.isArray(cells) ? cells : []
   return list.flatMap(cell => {
-    const comment = asObject(asObject(cell)?.comment_info)
+    const comment = asRecord(asRecord(cell)?.comment_info)
     const text = firstString(comment?.text)
     if (!comment || !text) return []
+    const user = asRecord(comment.user)
 
     const block: RichCommentBlock = {
-      author: firstString(comment.user?.name, comment.user?.nickname) || '匿名用户',
+      author: firstString(user?.name, user?.nickname) || '匿名用户',
       text,
       images: []
     }
-    const likeCount = firstNumber(comment.digg_count)
+    const likeCount = firstInt(comment.digg_count)
     if (likeCount !== undefined) block.likeCount = likeCount
-    const replyCount = firstNumber(comment.reply_count)
+    const replyCount = firstInt(comment.reply_count)
     if (replyCount !== undefined) block.replyCount = replyCount
     const time = formatCommentTime(comment.create_time)
     if (time) block.time = time
@@ -76,44 +59,40 @@ const commentBlocksFrom = (cells: unknown): RichCommentBlock[] => {
 }
 
 /** 评论 item 的 video_high 才是无水印源；主 item 的 origin_video_download/video_download 是带水印降级。 */
-const watermarkFreeVideo = (cells: unknown, item: Record<string, any>) => {
+const watermarkFreeVideo = (cells: unknown, item: JsonRecord) => {
   const list = Array.isArray(cells) ? cells : []
   for (const cell of list) {
-    const video = asObject(asObject(asObject(cell)?.comment_info)?.item)?.video
+    const video = asRecord(asRecord(asRecord(asRecord(cell)?.comment_info)?.item)?.video)
     const url = urlListFirst(video?.video_high)
     if (url) return url
   }
+  const itemVideo = asRecord(item.video)
   return firstString(
-    urlListFirst(item.video?.origin_video_download),
-    urlListFirst(item.video?.video_download)
+    urlListFirst(itemVideo?.origin_video_download),
+    urlListFirst(itemVideo?.video_download)
   )
 }
 
-const failure = (reason: string): ResolverFailure => ({
-  platform: 'general',
-  displayName: '皮皮虾',
-  ok: false,
-  reason
-})
+const failure = (reason: string): ResolverFailure => resolverFailure('general', '皮皮虾', reason)
 
 export const normalizePipixiaRenderData = (pageUrl: string, data: unknown): ResolvedPost | ResolverFailure => {
-  const root = asObject(data)
-  const item = asObject(root?.ppxItemDetail?.item)
+  const root = asRecord(data)
+  const item = asRecord(asRecord(root?.ppxItemDetail)?.item)
   if (!item) return failure('皮皮虾页面缺少 item 数据')
 
-  const cells = asObject(root?.ppxCellComment)?.cell_comments
+  const cells = asRecord(root?.ppxCellComment)?.cell_comments
   const videoUrl = watermarkFreeVideo(cells, item)
   if (!videoUrl) return failure('皮皮虾页面没有可用的视频直链')
 
-  const author = asObject(item.author)
-  const share = asObject(item.share)
-  const inviter = firstString(root?.ppxUserDetail?.user?.name)
+  const author = asRecord(item.author)
+  const share = asRecord(item.share)
+  const inviter = firstString(asRecord(asRecord(root?.ppxUserDetail)?.user)?.name)
   let title = firstString(share?.title) || '皮皮虾视频'
   if (inviter && title.includes('的这个内容太有意思了')) {
     title = `这个内容太有意思了，${inviter}分享给你，快点开看看！`
   }
 
-  const stats = asObject(item.stats)
+  const stats = asRecord(item.stats)
   const statsLine = [
     stats?.like_count !== undefined ? `👍${stats.like_count}` : '',
     stats?.comment_count !== undefined ? `💬${stats.comment_count}` : '',

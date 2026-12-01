@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { karinPathBase, karinPathTemp } from 'node-karin/root'
+import { karinPathTemp } from 'node-karin/root'
 
 import { Config } from '@/config'
 import { Root } from '@/root'
@@ -149,10 +149,13 @@ const enforceTempQuota = (root: string, maxBytes: number, result: CleanupResult)
   removeEmptyDirs(root, result)
 }
 
-export const cleanupRuntimeTemp = () => {
-  const result = Config.runtime.cleanupEnabled
-    ? cleanupOldFiles(getTempRoot(), Date.now() - Config.runtime.cleanupMaxAgeMinutes * 60_000)
-    : { deletedFiles: 0, deletedDirs: 0 }
-  enforceTempQuota(getTempRoot(), Config.runtime.maxTempBytes, result)
+export const cleanupRuntimeTemp = (options?: { force?: boolean }) => {
+  const runtime = Config.runtime
+  if (!options?.force && !runtime.cleanupEnabled) {
+    return { deletedFiles: 0, deletedDirs: 0 }
+  }
+  const root = runtime.tempRoot.trim() || defaultTempRoot()
+  const result = cleanupOldFiles(root, Date.now() - runtime.cleanupMaxAgeMinutes * 60_000)
+  enforceTempQuota(root, runtime.maxTempBytes, result)
   return result
 }

@@ -18,10 +18,14 @@ vi.mock('node-karin', async importOriginal => {
   }
 })
 
-vi.mock('@/apps/runtime', () => ({
-  isHiraAppEnabled: () => true,
-  isGroupModuleEnabled: () => true
-}))
+vi.mock('@/shared/appRuntime', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/shared/appRuntime')>()
+  return {
+    ...actual,
+    isHiraAppEnabled: () => true,
+    isGroupModuleEnabled: () => true
+  }
+})
 
 vi.mock('@/summary/urlSafety', async importOriginal => {
   const actual = await importOriginal<typeof import('@/summary/urlSafety')>()

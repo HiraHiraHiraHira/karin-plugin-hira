@@ -1,4 +1,6 @@
-import type { MusicSource } from '@/music/types'
+import type { MusicSource } from '../music/types'
+
+export type { MusicSource }
 
 export type UpdateNotifyConfig = {
   enabled: boolean

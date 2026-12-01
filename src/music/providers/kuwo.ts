@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import type { MusicItem, MusicPlayable, MusicProvider } from '@/music/types'
 import { fetchJson } from '@/services/http'
 
-import { normalizeDuration, providerError, requirePlayableUrl } from './helpers'
+import { normalizeDuration, providerError, requirePlayableUrl, type RequestJson } from './helpers'
 import { aggregatorAudioUrl, aggregatorSearch } from './aggregator'
 
 type KuwoItem = {
@@ -16,7 +16,7 @@ type KuwoItem = {
 }
 
 type KuwoProviderOptions = {
-  fetchJson?: <T = unknown>(url: string, options?: Parameters<typeof fetchJson>[1]) => Promise<T>
+  fetchJson?: RequestJson
 }
 
 export class KuwoProvider implements MusicProvider {
@@ -90,8 +90,12 @@ export class KuwoProvider implements MusicProvider {
   }
 
   async getLyrics(item: MusicItem): Promise<string | undefined> {
-    const data = await this.requestJson<{ data?: { lrclist?: Array<{ lineLyric?: string }> } }>(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${encodeURIComponent(item.id)}`)
-    const lines = data.data?.lrclist?.map(line => line.lineLyric).filter(Boolean) ?? []
-    return lines.length > 0 ? lines.join('\n') : undefined
+    try {
+      const data = await this.requestJson<{ data?: { lrclist?: Array<{ lineLyric?: string }> } }>(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${encodeURIComponent(item.id)}`)
+      const lines = data.data?.lrclist?.map(line => line.lineLyric).filter(Boolean) ?? []
+      return lines.length > 0 ? lines.join('\n') : undefined
+    } catch (error) {
+      throw providerError('酷我', error)
+    }
   }
 }

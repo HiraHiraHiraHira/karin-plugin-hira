@@ -1,7 +1,7 @@
 import type { MusicItem, MusicPlayable, MusicProvider } from '@/music/types'
 import { fetchJson } from '@/services/http'
 
-import { normalizeDuration, providerError, requirePlayableUrl } from './helpers'
+import { normalizeDuration, providerError, requirePlayableUrl, type RequestJson } from './helpers'
 import { aggregatorAudioUrl, aggregatorSearch } from './aggregator'
 
 type KugouSearchItem = {
@@ -14,7 +14,7 @@ type KugouSearchItem = {
 }
 
 type KugouProviderOptions = {
-  fetchJson?: <T = unknown>(url: string, options?: Parameters<typeof fetchJson>[1]) => Promise<T>
+  fetchJson?: RequestJson
 }
 
 export class KugouProvider implements MusicProvider {
@@ -80,7 +80,11 @@ export class KugouProvider implements MusicProvider {
   }
 
   async getLyrics(item: MusicItem): Promise<string | undefined> {
-    const data = await this.requestJson<{ lyrics?: string }>(`https://m.kugou.com/app/i/getSongInfo.php?hash=${encodeURIComponent(item.id)}&cmd=playInfo`)
-    return data.lyrics?.trim() || undefined
+    try {
+      const data = await this.requestJson<{ lyrics?: string }>(`https://m.kugou.com/app/i/getSongInfo.php?hash=${encodeURIComponent(item.id)}&cmd=playInfo`)
+      return data.lyrics?.trim() || undefined
+    } catch (error) {
+      throw providerError('酷狗', error)
+    }
   }
 }

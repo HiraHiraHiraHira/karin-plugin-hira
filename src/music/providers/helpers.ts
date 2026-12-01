@@ -1,4 +1,40 @@
-import { fetchResponse } from '@/services/http'
+import { fetchJson, fetchResponse } from '@/services/http'
+
+export type RequestJson = <T = unknown>(url: string, options?: Parameters<typeof fetchJson>[1]) => Promise<T>
+
+/** 基于 Map 插入顺序的轻量 TTL 缓存：过期自动丢弃，超限时 O(1) 淘汰最旧条目。 */
+export class TtlCache<T> {
+  private readonly entries = new Map<string, { at: number, value: T }>()
+
+  constructor(
+    private readonly ttlMs: number,
+    private readonly maxSize: number
+  ) {}
+
+  get(key: string): T | undefined {
+    const entry = this.entries.get(key)
+    if (!entry) return undefined
+    if (Date.now() - entry.at > this.ttlMs) {
+      this.entries.delete(key)
+      return undefined
+    }
+    return entry.value
+  }
+
+  set(key: string, value: T) {
+    // 先删再插，让更新后的键移动到 Map 末尾（保持按写入时间升序）
+    this.entries.delete(key)
+    this.entries.set(key, { at: Date.now(), value })
+    if (this.entries.size > this.maxSize) {
+      const oldestKey = this.entries.keys().next().value
+      if (oldestKey !== undefined) this.entries.delete(oldestKey)
+    }
+  }
+
+  clear() {
+    this.entries.clear()
+  }
+}
 
 export const formatArtists = (artists: string[]) => {
   const clean = artists.map(artist => artist.trim()).filter(Boolean)
@@ -35,6 +71,7 @@ export const isPlayableAudioUrl = async (url: string | undefined): Promise<boole
   if (!url?.trim()) return false
   try {
     const response = await fetchResponse(url, { method: 'HEAD', timeoutMs: 8000 })
+    await response.body?.cancel().catch(() => undefined)
     const contentType = (response.headers.get('content-type') || '').toLowerCase()
     return response.ok && (contentType.startsWith('audio/') || contentType.includes('octet-stream'))
   } catch {

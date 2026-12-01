@@ -1,5 +1,12 @@
 import type { ConfigType } from '../../../types/config'
 
+export const SENSITIVE_COOKIE_MASK = '********'
+
+export type CookieBundles = {
+  music: ConfigType['music']['cookies']
+  resolver: ConfigType['resolver']['cookies']
+}
+
 export type CookieMigrationPayload = {
   version: 1
   plugin: 'karin-plugin-hira'
@@ -31,15 +38,39 @@ const cookieLabels = {
   }
 } as const
 
+const isMasked = (value: string) => value.trim() === SENSITIVE_COOKIE_MASK
+
 const pickNonEmptyCookies = <T extends Record<string, string>>(cookies: T) => {
   return Object.fromEntries(
     Object.entries(cookies)
       .map(([key, value]) => [key, value.trim()])
-      .filter(([, value]) => value)
+      .filter(([, value]) => Boolean(value) && value !== SENSITIVE_COOKIE_MASK)
   ) as Partial<T>
 }
 
-export const exportCookieMigrationPayload = (config: ConfigType, now = new Date()) => {
+const mergeCookieGroup = <T extends Record<string, string>>(formCookies: T, backendCookies: T): T => {
+  const merged: Record<string, string> = {}
+  for (const key of Object.keys(formCookies)) {
+    const formValue = formCookies[key] ?? ''
+    merged[key] = isMasked(formValue) ? (backendCookies[key] ?? '') : formValue
+  }
+  return merged as T
+}
+
+export const resolveExportCookies = (config: ConfigType, backendCookies: CookieBundles): CookieBundles => ({
+  music: mergeCookieGroup(config.music.cookies, backendCookies.music),
+  resolver: mergeCookieGroup(config.resolver.cookies, backendCookies.resolver)
+})
+
+const isFullConfig = (source: ConfigType | CookieBundles): source is ConfigType => {
+  return 'cookies' in source.music
+}
+
+export const exportCookieMigrationPayload = (source: ConfigType | CookieBundles, now = new Date()) => {
+  const bundles: CookieBundles = isFullConfig(source)
+    ? { music: source.music.cookies, resolver: source.resolver.cookies }
+    : source
+
   const payload: CookieMigrationPayload = {
     version: 1,
     plugin: 'karin-plugin-hira',
@@ -47,12 +78,17 @@ export const exportCookieMigrationPayload = (config: ConfigType, now = new Date(
     cookies: {}
   }
 
-  const music = pickNonEmptyCookies(config.music.cookies)
-  const resolver = pickNonEmptyCookies(config.resolver.cookies)
+  const music = pickNonEmptyCookies(bundles.music)
+  const resolver = pickNonEmptyCookies(bundles.resolver)
   if (Object.keys(music).length > 0) payload.cookies.music = music
   if (Object.keys(resolver).length > 0) payload.cookies.resolver = resolver
 
   return JSON.stringify(payload, null, 2)
+}
+
+export const countExportedCookies = (bundles: CookieBundles) => {
+  return Object.keys(pickNonEmptyCookies(bundles.music)).length
+    + Object.keys(pickNonEmptyCookies(bundles.resolver)).length
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
@@ -84,9 +120,11 @@ export const importCookieMigrationPayload = (config: ConfigType, raw: string): C
 
     for (const key of Object.keys(cookieLabels.music) as Array<keyof ConfigType['music']['cookies']>) {
       const value = source[key]
-      if (typeof value !== 'string' || !value.trim()) continue
+      if (typeof value !== 'string') continue
+      const trimmed = value.trim()
+      if (!trimmed || trimmed === SENSITIVE_COOKIE_MASK) continue
 
-      nextConfig.music.cookies[key] = value.trim()
+      nextConfig.music.cookies[key] = trimmed
       labels.push(cookieLabels.music[key])
     }
   }
@@ -96,9 +134,11 @@ export const importCookieMigrationPayload = (config: ConfigType, raw: string): C
 
     for (const key of Object.keys(cookieLabels.resolver) as Array<keyof ConfigType['resolver']['cookies']>) {
       const value = source[key]
-      if (typeof value !== 'string' || !value.trim()) continue
+      if (typeof value !== 'string') continue
+      const trimmed = value.trim()
+      if (!trimmed || trimmed === SENSITIVE_COOKIE_MASK) continue
 
-      nextConfig.resolver.cookies[key] = value.trim()
+      nextConfig.resolver.cookies[key] = trimmed
       labels.push(cookieLabels.resolver[key])
     }
   }

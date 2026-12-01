@@ -11,7 +11,7 @@ const TranslateConfigPage = ({ renderers }: ConfigPageProps) => {
           {renderSwitch(['translate', 'enabled'], '启用翻译', '开启后响应翻译命令。')}
           {renderTextField(['translate', 'deeplxApi'], 'DeepLX API', '可选，留空时只用腾讯交互翻译；支持逗号分隔多个镜像，每次随机选取。')}
           {renderTextField(['translate', 'tencentApi'], '腾讯交互翻译 API', 'transmart 协议接口，默认匿名可用；DeepLX 失败或未配置时使用。')}
-          {renderTextField(['translate', 'timeoutSeconds'], '翻译超时（秒）', '翻译请求的超时时间。', { type: 'number', fallback: 15, min: 3, max: 120 })}
+          {renderTextField(['translate', 'timeoutSeconds'], '翻译超时（秒）', '翻译请求的超时时间。', { type: 'number', fallback: 15, min: 1, max: 120 })}
         </>
       ))}
     </>

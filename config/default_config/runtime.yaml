@@ -1,4 +1,4 @@
-# 临时文件根目录。留空时使用 Karin 数据目录下的 hira/temp。
+# 临时文件根目录。留空时使用 Karin 临时目录（@karinjs/temp/<pluginName>）。
 tempRoot: ""
 
 # 是否启用临时文件自动清理；开启后每小时按下面的保留时长清理一次
@@ -10,12 +10,14 @@ cleanupMaxAgeMinutes: 120
 # ffmpeg 路径
 ffmpegPath: "ffmpeg"
 
-
 # 下载超时时间，单位秒
 downloadTimeoutSeconds: 60
 
-# 单个视频/音频媒体文件下载上限，单位字节；默认 200 MiB。
+# 单个视频媒体文件下载上限，单位字节；默认 200 MiB。
 maxVideoFileSizeBytes: 209715200
+
+# 单个音频媒体文件下载上限，单位字节；默认 100 MiB。
+maxAudioFileSizeBytes: 104857600
 
 # 预览封面内联上限，单位字节；默认 10 MiB。
 maxPreviewCoverBytes: 10485760
