@@ -430,7 +430,13 @@ const handleVoiceOrDownloadCommand = async (e: Message, command: MusicVoiceComma
   }
 
   if (command.type === 'download') {
-    await replyText(e, '请引用一条音乐分享卡片后再发送 #下载音乐')
+    // 没有引用卡片时退回当前会话曲目（贴链接播放过也算）
+    const item = selectItem(e)
+    if (!item) {
+      await replyText(e, '请先点歌或 哔哩播放<链接>，再发 #下载音乐')
+      return true
+    }
+    await downloadPlayableAudio(e, await getProvider(item.source).getPlayable(item))
     return true
   }
 
@@ -449,6 +455,8 @@ const handleBilibiliLinkCommand = async (e: Message, command: MusicBilibiliLinkC
     throw new Error('哔哩哔哩音乐源未就绪')
   }
   const item = await provider.fromLink(await expandBilibiliLink(command.url))
+  // 记住这首，紧接着的 #语音 / #高清语音 / #下载音乐 都能直接用
+  store.remember(sessionKey(e), item)
   await replyMusicPlayable(e, await provider.getPlayable(item))
   return true
 }

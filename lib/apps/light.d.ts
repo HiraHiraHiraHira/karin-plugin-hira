@@ -1,9 +1,9 @@
-import * as node_karin9 from "node-karin";
+import * as node_karin4 from "node-karin";
 import { Message } from "node-karin";
 
 // src/apps/light.d.ts
 declare const lightHandler: (e: Message, next?: () => unknown) => Promise<unknown>;
-declare const light: node_karin9.Command<keyof node_karin9.MessageEventMap>;
+declare const light: node_karin4.Command<keyof node_karin4.MessageEventMap>;
 //# sourceMappingURL=light.d.ts.map
 
 export { light, lightHandler };

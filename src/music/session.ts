@@ -99,6 +99,21 @@ export class MusicSessionStore {
     return this.takeIfAlive(key)?.lastSelected
   }
 
+  /**
+   * 记住一首单曲（贴 B站链接直接播放等场景），让后续 #语音 / #下载音乐 能取到。
+   * 已有会话只替换曲目并续期，避免顺手清掉待撤回的列表消息。
+   */
+  remember(key: string, item: MusicItem) {
+    if (!this.takeIfAlive(key)) {
+      this.set(key, [item], { keyword: '', source: item.source, page: 1 })
+    }
+    const session = this.sessions.get(key)
+    if (!session) return
+    session.items = [item]
+    session.lastSelected = item
+    session.expiresAt = this.now() + Math.max(0, this.getTtlMs())
+  }
+
   /** 记录刚发出的列表消息,用于换歌/过期时整批撤回(翻页会保留旧页的 id) */
   addListMessage(key: string, target: MusicSessionListTarget, expectedToken?: number) {
     const session = this.takeIfAlive(key)

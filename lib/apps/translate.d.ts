@@ -1,4 +1,4 @@
-import * as node_karin15 from "node-karin";
+import * as node_karin23 from "node-karin";
 import { Message } from "node-karin";
 
 // src/shared/quotedMessage.d.ts
@@ -16,7 +16,7 @@ declare const extractQuotedText: (e: Message) => Promise<string | undefined>;
 //# sourceMappingURL=quotedMessage.d.ts.map
 declare const translateReg: RegExp;
 declare const translateHandler: (e: Message, next?: () => unknown) => Promise<unknown>;
-declare const translate: node_karin15.Command<keyof node_karin15.MessageEventMap>;
+declare const translate: node_karin23.Command<keyof node_karin23.MessageEventMap>;
 //# sourceMappingURL=translate.d.ts.map
 
 export { extractQuotedText, findQuotedMessageId as findReplyId, translate, translateHandler, translateReg };

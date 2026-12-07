@@ -191,5 +191,22 @@ describe('MusicSessionStore', () => {
     expect(store.addListMessage('group:2', { contact: { scene: 'group', peer: 'g2', name: '群' }, selfId: 'bot', messageId: 'stale' }, token1)).toBe(false)
     expect(store.addListMessage('group:2', { contact: { scene: 'group', peer: 'g2', name: '群' }, selfId: 'bot', messageId: 'fresh' }, token2)).toBe(true)
   })
+
+  it('remembers a single item from a direct link for later voice/download', () => {
+    let now = 1000
+    const store = new MusicSessionStore({ ttlMs: 1000, now: () => now })
+    const bili: MusicItem = { ...item('bv'), source: 'bilibili' }
+
+    store.remember('group:1', bili)
+    expect(store.getLastSelected('group:1')).toMatchObject({ id: 'bv', source: 'bilibili' })
+
+    store.set('group:2', [item('a')], { keyword: '晴天', source: 'netease', page: 1 })
+    store.remember('group:2', bili)
+    expect(store.get('group:2')?.items).toHaveLength(1)
+    expect(store.select('group:2', 1)).toMatchObject({ id: 'bv' })
+
+    now = 2100
+    expect(store.get('group:1')).toBeUndefined()
+  })
 })
 
