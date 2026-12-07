@@ -159,3 +159,17 @@ describe('parseMusicCommand', () => {
     expect(parseMusicCommand('https://www.bilibili.com/video/BV1xx411c7mD')).toEqual({ type: 'none' })
   })
 })
+
+
+describe('parseMusicCommand bilibili link', () => {
+  it('treats B站链接和BV号 as link command', () => {
+    expect(parseMusicCommand('哔哩播放https://www.bilibili.com/video/BV1Hhac6XEx5/')).toEqual({
+      type: 'bilibiliLink',
+      url: 'https://www.bilibili.com/video/BV1Hhac6XEx5/'
+    })
+    expect(parseMusicCommand('哔哩播放BV1Hhac6XEx5')).toEqual({
+      type: 'bilibiliLink',
+      url: 'https://www.bilibili.com/video/BV1Hhac6XEx5'
+    })
+  })
+})

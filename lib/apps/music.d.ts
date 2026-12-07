@@ -1,6 +1,6 @@
-import * as node_karin7 from "node-karin";
+import * as node_karin17 from "node-karin";
 
-//#region src/music/commandParser.d.ts
+// src/music/commandParser.d.ts
 
 /**
  * 命令门禁与解析器共享同一套词表，避免 `apps/music.ts` 与 `commandParser.ts` 各自维护导致漂移。
@@ -8,12 +8,9 @@ import * as node_karin7 from "node-karin";
 declare const musicReg: RegExp;
 declare const musicCookieReg: RegExp;
 /** 裸数字消息在无点歌会话时应放行给其他插件，避免误吞群聊里的普通数字。 */
-//#endregion
-//#region src/apps/music.d.ts
-declare const musicCookie: node_karin7.Command<keyof node_karin7.MessageEventMap>;
-declare const music: node_karin7.Command<keyof node_karin7.MessageEventMap>;
+declare const musicCookie: node_karin17.Command<keyof node_karin17.MessageEventMap>;
+declare const music: node_karin17.Command<keyof node_karin17.MessageEventMap>;
 //# sourceMappingURL=music.d.ts.map
 
-//#endregion
 export { music, musicCookie, musicCookieReg, musicReg };
 //# sourceMappingURL=music.d.ts.map

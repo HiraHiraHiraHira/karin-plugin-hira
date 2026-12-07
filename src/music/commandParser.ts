@@ -96,9 +96,18 @@ export const parseMusicCommand = (message: string): MusicCommand => {
   const search = clean.match(searchPattern)
   if (!search) return { type: 'none' }
 
+  const keyword = search[4]?.trim() ?? ''
+  // 关键词里直接贴了 B 站链接 / BV 号时按链接解析：搜索接口对 URL 经常返回不相关视频
+  const keywordLink = keyword.match(bilibiliUrlPattern)?.[0]
+  if (keywordLink) return { type: 'bilibiliLink', url: keywordLink }
+  const keywordBv = keyword.match(/BV[1-9A-HJ-NP-Za-km-z]{10}/)?.[0]
+  if (keywordBv && keyword.replace(keywordBv, '').replace(/[\s,，、@]/g, '') === '') {
+    return { type: 'bilibiliLink', url: `https://www.bilibili.com/video/${keywordBv}` }
+  }
+
   return {
     type: 'search',
-    keyword: search[4]?.trim() ?? '',
+    keyword,
     source: parseMusicSource(search[2]),
     listMode: Boolean(search[1] || search[3])
   }
