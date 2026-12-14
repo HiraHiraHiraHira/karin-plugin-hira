@@ -170,6 +170,38 @@ export type TranslateConfig = {
   timeoutSeconds: number
 }
 
+/** 防刷屏判定维度：单条消息 / 时间窗累计 / 两者任一 */
+export type AntispamMode = 'single' | 'window' | 'both'
+
+export type AntispamConfig = {
+  enabled: boolean
+  /** 生效群号，逗号/空格分隔；留空表示所有群 */
+  groupIds: string
+  /** 只在这些群真发提醒，其它群自动降级为只记录；留空表示按 dryRun 统一处理 */
+  liveGroupIds: string
+  mode: AntispamMode
+  /** 单条消息图片数达到多少张算刷屏 */
+  threshold: number
+  /** 连发合并间隔（秒）：多选发图被拆成多条单图消息时按这个间隔合并；0 表示不合并 */
+  burstSeconds: number
+  /** 单条消息正文字数达到多少算刷屏；0 表示不检测长文 */
+  textThreshold: number
+  /** 累计窗口（秒） */
+  windowSeconds: number
+  /** 窗口内图片总数达到多少张算刷屏（仅 window / both 生效） */
+  windowThreshold: number
+  /** 同一人在同一群的提醒冷却（秒） */
+  cooldownSeconds: number
+  /** 是否忽略其它 Bot 账号发的消息（默认 true；自测时可临时关掉） */
+  ignoreBots: boolean
+  /** 只记录不发提醒，用于观测命中情况 */
+  dryRun: boolean
+  /** 不提醒群主/管理员 */
+  ignoreAdmins: boolean
+  /** 提醒文案，{count} 替换成图片张数 */
+  text: string
+}
+
 export type AiConfig = {
   summaryEnabled: boolean
   apiBaseUrl: string
@@ -186,5 +218,6 @@ export type HiraConfig = {
   runtime: RuntimeConfig
   light: LightConfig
   translate: TranslateConfig
+  antispam: AntispamConfig
   ai: AiConfig
 }

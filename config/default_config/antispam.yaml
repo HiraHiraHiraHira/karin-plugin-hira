@@ -1,0 +1,44 @@
+# 防刷屏提醒
+enabled: false
+
+# 生效群号，逗号/空格/换行分隔；留空表示所有群
+groupIds: ""
+
+# 只在这些群真发提醒，其它群自动只记录；留空表示按 dryRun 统一处理
+liveGroupIds: ""
+
+# 判定维度
+# single: 只看单条消息里的图片数（多选连发）
+# window: 只看时间窗内累计张数（散着发也能抓）
+# both: 任一满足就提醒
+mode: "single"
+
+# 单条消息图片数达到多少张提醒
+threshold: 4
+
+# 连发合并间隔，单位秒：多选发图被拆成多条单图消息时，间隔小于这个值算同一次连发；0 表示不合并
+burstSeconds: 3
+
+# 单条消息正文字数达到多少算刷屏；0 表示不管长文
+textThreshold: 1000
+
+# 累计窗口，单位秒（仅 window / both 生效）
+windowSeconds: 600
+
+# 窗口内累计多少张提醒（仅 window / both 生效）
+windowThreshold: 6
+
+# 同一人在同一群的提醒冷却，单位秒
+cooldownSeconds: 600
+
+# 是否忽略其它 Bot 账号发的消息（自测时可临时关掉）
+ignoreBots: true
+
+# 只记录到 data/antispam-events.jsonl，不发提醒（实验用）
+dryRun: true
+
+# 不提醒群主/管理员
+ignoreAdmins: true
+
+# 提醒文案，{count} 会替换成图片张数
+text: "图有点多，{count} 张了，合并转发折叠一下再发吧"

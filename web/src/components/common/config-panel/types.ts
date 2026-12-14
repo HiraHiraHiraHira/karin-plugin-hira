@@ -32,6 +32,7 @@ export type ConfigFileKey =
   | 'runtime'
   | 'light'
   | 'translate'
+  | 'antispam'
   | 'ai'
 
 export interface ConfigFieldRenderers {

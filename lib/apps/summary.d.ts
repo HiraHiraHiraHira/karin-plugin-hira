@@ -1,4 +1,4 @@
-import * as node_karin17 from "node-karin";
+import * as node_karin15 from "node-karin";
 import { Message } from "node-karin";
 
 // src/apps/summary.d.ts
@@ -11,8 +11,8 @@ declare const summaryCommandReg: RegExp;
 declare const autoSummaryReg: RegExp;
 declare const summaryHandler: (e: Message, next?: () => unknown) => Promise<unknown>;
 declare const summaryAutoHandler: (e: Message, next?: () => unknown) => Promise<unknown>;
-declare const summary: node_karin17.Command<keyof node_karin17.MessageEventMap>;
-declare const summaryAuto: node_karin17.Command<keyof node_karin17.MessageEventMap>;
+declare const summary: node_karin15.Command<keyof node_karin15.MessageEventMap>;
+declare const summaryAuto: node_karin15.Command<keyof node_karin15.MessageEventMap>;
 //# sourceMappingURL=summary.d.ts.map
 
 export { autoSummaryReg, summary, summaryAuto, summaryAutoHandler, summaryCommandReg, summaryHandler };

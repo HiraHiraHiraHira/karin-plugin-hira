@@ -12,6 +12,7 @@ export const configFiles: Array<{ key: ConfigFileKey; label: string }> = [
   { key: 'runtime', label: '运行时' },
   { key: 'light', label: '轻量' },
   { key: 'translate', label: '翻译' },
+  { key: 'antispam', label: '防刷屏' },
   { key: 'ai', label: 'AI' }
 ]
 

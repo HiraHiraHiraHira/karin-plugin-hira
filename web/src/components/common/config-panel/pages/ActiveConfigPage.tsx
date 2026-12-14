@@ -1,6 +1,7 @@
 import type { ConfigFileKey } from '../types'
 import type { ConfigPageProps } from './pageTypes'
 import AiConfigPage from './AiConfigPage'
+import AntispamConfigPage from './AntispamConfigPage'
 import AppConfigPage from './AppConfigPage'
 import LightConfigPage from './LightConfigPage'
 import MusicConfigPage from './MusicConfigPage'
@@ -26,6 +27,8 @@ const ActiveConfigPage = (props: ActiveConfigPageProps) => {
       return <LightConfigPage {...props} />
     case 'translate':
       return <TranslateConfigPage {...props} />
+    case 'antispam':
+      return <AntispamConfigPage {...props} />
     case 'ai':
       return <AiConfigPage {...props} />
   }

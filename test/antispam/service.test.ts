@@ -1,0 +1,214 @@
+import { describe, expect, it } from 'vitest'
+
+import { AntispamTracker, countImageElements, countTextLength, messageSignature, type AntispamRule } from '@/antispam/service'
+
+const baseRule: AntispamRule = {
+  mode: 'single',
+  threshold: 4,
+  burstSeconds: 0,
+  textThreshold: 0,
+  windowSeconds: 600,
+  windowThreshold: 6,
+  cooldownSeconds: 600
+}
+
+const at = (seconds: number) => seconds * 1000
+const metric = (images: number, textLength = 0) => ({ images, textLength })
+
+describe('countImageElements', () => {
+  it('只数图片段，合并转发与文字不算', () => {
+    expect(countImageElements([
+      { type: 'image' },
+      { type: 'text' },
+      { type: 'forward' },
+      { type: 'image' }
+    ])).toBe(2)
+    expect(countImageElements(undefined)).toBe(0)
+  })
+})
+
+describe('messageSignature', () => {
+  it('同一张图不同 rkey 指纹一致，不同图指纹不同', () => {
+    const a = messageSignature([{ type: 'image', file: 'https://x/download?fileid=ABC&rkey=111' }])
+    const b = messageSignature([{ type: 'image', file: 'https://x/download?fileid=ABC&rkey=222' }])
+    const c = messageSignature([{ type: 'image', file: 'https://x/download?fileid=DEF&rkey=111' }])
+    expect(a).toBe(b)
+    expect(a).not.toBe(c)
+  })
+
+  it('文本去掉首尾空白后一致，内容不同则不同', () => {
+    expect(messageSignature([{ type: 'text', text: ' 你好 ' }]))
+      .toBe(messageSignature([{ type: 'text', text: '你好' }]))
+    expect(messageSignature([{ type: 'text', text: '你好' }]))
+      .not.toBe(messageSignature([{ type: 'text', text: '你好呀' }]))
+  })
+
+  it('空消息返回空指纹', () => {
+    expect(messageSignature(undefined)).toBe('')
+    expect(messageSignature([])).toBe('')
+  })
+
+  it('图片拿不到稳定身份时返回空指纹，宁可不去重', () => {
+    expect(messageSignature([{ type: 'image', file: '' }])).toBe('')
+  })
+})
+
+describe('countTextLength', () => {
+  it('只数正文，@ 和表情不算', () => {
+    expect(countTextLength([
+      { type: 'at', text: '@某人' },
+      { type: 'text', text: ' 一二三四五 ' },
+      { type: 'face' },
+      { type: 'text', text: '六七' }
+    ])).toBe(7)
+    expect(countTextLength(undefined)).toBe(0)
+  })
+})
+
+describe('AntispamTracker 单条口径', () => {
+  it('一条消息 3 张不提醒，4 张提醒', () => {
+    const tracker = new AntispamTracker()
+    const three = tracker.record('g:u', metric(3), at(0), baseRule)
+    expect(three.fire).toBe(false)
+    expect(three.singleCount).toBe(3)
+
+    const four = tracker.record('g:u', metric(4), at(10), baseRule)
+    expect(four.hit).toBe(true)
+    expect(four.rule).toBe('single')
+    expect(four.fire).toBe(true)
+  })
+
+  it('冷却期内再次超限只标记 cooling，不发提醒', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:u', metric(4), at(0), baseRule)
+    const second = tracker.record('g:u', metric(5), at(60), baseRule)
+    expect(second.hit).toBe(true)
+    expect(second.cooling).toBe(true)
+    expect(second.fire).toBe(false)
+  })
+
+  it('冷却结束后可以再次提醒', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:u', metric(4), at(0), baseRule)
+    const again = tracker.record('g:u', metric(4), at(601), baseRule)
+    expect(again.fire).toBe(true)
+  })
+
+  it('不同的人各算各的', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:a', metric(4), at(0), baseRule)
+    const other = tracker.record('g:b', metric(4), at(1), baseRule)
+    expect(other.fire).toBe(true)
+  })
+})
+
+describe('AntispamTracker 连发合并', () => {
+  const rule: AntispamRule = { ...baseRule, burstSeconds: 3 }
+
+  it('拆成多条单图消息，间隔在 3 秒内累计到 4 张才提醒', () => {
+    const tracker = new AntispamTracker()
+    expect(tracker.record('g:u', metric(1), at(0), rule).fire).toBe(false)
+    expect(tracker.record('g:u', metric(1), at(1), rule).fire).toBe(false)
+    expect(tracker.record('g:u', metric(1), at(2), rule).fire).toBe(false)
+    const hit = tracker.record('g:u', metric(1), at(2.8), rule)
+    expect(hit.rule).toBe('burst')
+    expect(hit.burstCount).toBe(4)
+    expect(hit.fire).toBe(true)
+  })
+
+  it('间隔超过连发窗口就各自重新算', () => {
+    const tracker = new AntispamTracker()
+    expect(tracker.record('g:u', metric(2), at(0), rule).fire).toBe(false)
+    expect(tracker.record('g:u', metric(2), at(10), rule).fire).toBe(false)
+  })
+
+  it('burstSeconds 为 0 时不合并', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:u', metric(2), at(0), baseRule)
+    const verdict = tracker.record('g:u', metric(2), at(0.5), baseRule)
+    expect(verdict.rule).toBeNull()
+    expect(verdict.fire).toBe(false)
+  })
+})
+
+describe('AntispamTracker 长文口径', () => {
+  const rule: AntispamRule = { ...baseRule, textThreshold: 1000 }
+
+  it('999 字不提醒，1000 字提醒', () => {
+    const tracker = new AntispamTracker()
+    expect(tracker.record('g:a', metric(0, 999), at(0), rule).fire).toBe(false)
+    const hit = tracker.record('g:b', metric(0, 1000), at(1), rule)
+    expect(hit.rule).toBe('text')
+    expect(hit.textCount).toBe(1000)
+    expect(hit.fire).toBe(true)
+  })
+
+  it('textThreshold 为 0 时不检测长文', () => {
+    const tracker = new AntispamTracker()
+    const verdict = tracker.record('g:u', metric(0, 5000), at(0), baseRule)
+    expect(verdict.hit).toBe(false)
+  })
+
+  it('长文与图片共用冷却', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:u', metric(4), at(0), rule)
+    const verdict = tracker.record('g:u', metric(0, 2000), at(30), rule)
+    expect(verdict.hit).toBe(true)
+    expect(verdict.rule).toBe('text')
+    expect(verdict.fire).toBe(false)
+  })
+})
+
+describe('AntispamTracker 窗口口径', () => {
+  const rule: AntispamRule = { ...baseRule, mode: 'window', windowThreshold: 6 }
+
+  it('散着发累计到阈值才提醒', () => {
+    const tracker = new AntispamTracker()
+    expect(tracker.record('g:u', metric(2), at(0), rule).fire).toBe(false)
+    expect(tracker.record('g:u', metric(2), at(60), rule).fire).toBe(false)
+    const hit = tracker.record('g:u', metric(2), at(120), rule)
+    expect(hit.rule).toBe('window')
+    expect(hit.windowCount).toBe(6)
+    expect(hit.fire).toBe(true)
+  })
+
+  it('超出窗口的旧图不再累计', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:u', metric(3), at(0), rule)
+    const later = tracker.record('g:u', metric(3), at(700), rule)
+    expect(later.windowCount).toBe(3)
+    expect(later.fire).toBe(false)
+  })
+})
+
+describe('AntispamTracker both 口径', () => {
+  const rule: AntispamRule = { ...baseRule, mode: 'both', windowThreshold: 6 }
+
+  it('单条命中优先归到 single', () => {
+    const tracker = new AntispamTracker()
+    const verdict = tracker.record('g:u', metric(4), at(0), rule)
+    expect(verdict.rule).toBe('single')
+    expect(verdict.fire).toBe(true)
+  })
+
+  it('单条不够但累计够也能命中', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('g:u', metric(3), at(0), rule)
+    const verdict = tracker.record('g:u', metric(3), at(30), rule)
+    expect(verdict.fire).toBe(true)
+    expect(verdict.rule).toBe('window')
+    expect(verdict.windowCount).toBe(6)
+  })
+})
+
+describe('AntispamTracker 回收', () => {
+  it('prune 只清掉窗口外的 key', () => {
+    const tracker = new AntispamTracker()
+    tracker.record('old', metric(1), at(0), baseRule)
+    tracker.record('fresh', metric(1), at(1000), baseRule)
+    tracker.prune(at(1000), 600_000)
+    expect(tracker.size).toBe(1)
+    tracker.reset()
+    expect(tracker.size).toBe(0)
+  })
+})

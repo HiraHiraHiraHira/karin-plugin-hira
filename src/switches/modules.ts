@@ -41,6 +41,7 @@ export const switchModules: SwitchModule[] = [
   { id: 'light:tired', label: '累了', aliases: ['累了'], parent: 'light:fun' },
   { id: 'light:query', label: '查询（医药/软件）', aliases: ['查询', '医药', '医药查询', '推荐软件'], parent: 'light' },
   { id: 'translate', label: '翻译', aliases: ['翻译', 'translate'] },
+  { id: 'antispam', label: '防刷屏提醒', aliases: ['防刷屏', '刷屏提醒', '防刷图'] },
   { id: 'summary', label: 'AI 总结', aliases: ['总结', 'AI总结', 'ai总结', '网页总结'] }
 ]
 

@@ -164,6 +164,22 @@ export const defaultConfig: HiraConfig = {
     tencentApi: 'https://transmart.qq.com/api/imt',
     timeoutSeconds: 15
   },
+  antispam: {
+    enabled: false,
+    groupIds: '',
+    liveGroupIds: '',
+    mode: 'single',
+    threshold: 4,
+    burstSeconds: 3,
+    textThreshold: 1000,
+    windowSeconds: 600,
+    windowThreshold: 6,
+    cooldownSeconds: 600,
+    ignoreBots: true,
+    dryRun: true,
+    ignoreAdmins: true,
+    text: '刷屏会影响群内正常交流，多图/长文合并转发一下吧'
+  },
   ai: {
     summaryEnabled: false,
     apiBaseUrl: 'https://api.openai.com/v1',

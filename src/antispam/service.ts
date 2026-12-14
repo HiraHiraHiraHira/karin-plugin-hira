@@ -1,0 +1,220 @@
+/**
+ * 防刷屏判定：纯计算，不读配置也不发消息，方便单测。
+ *
+ * 三个统计维度：
+ * - 单条消息里的图片数（QQ 多选发图会合成一条多 image 段的消息）
+ * - 单条消息的正文字数（超长文本一样占屏）
+ * - 时间窗内的图片总数（图片散着发也能抓，代价是更容易误伤）
+ */
+
+import { createHash } from 'node:crypto'
+
+import type { AntispamMode } from '@/types/config'
+
+export type AntispamRule = {
+  mode: AntispamMode
+  /** 单条消息图片数阈值 */
+  threshold: number
+  /** 连发合并间隔（秒）：同一个人的图片间隔小于它算同一次连发；0 表示不合并 */
+  burstSeconds: number
+  /** 单条消息正文字数阈值，0 表示不检测长文 */
+  textThreshold: number
+  /** 累计窗口（秒） */
+  windowSeconds: number
+  /** 窗口内图片总数阈值 */
+  windowThreshold: number
+  /** 同一 key 的提醒冷却（秒） */
+  cooldownSeconds: number
+}
+
+export type AntispamVerdict = {
+  /** 本轮达到阈值 */
+  hit: boolean
+  /** 命中的维度；没命中为 null */
+  rule: 'single' | 'burst' | 'window' | 'text' | null
+  /** 当前这条消息的图片数 */
+  singleCount: number
+  /** 连发窗口内的图片数（含当前消息） */
+  burstCount: number
+  /** 当前这条消息的正文字数 */
+  textCount: number
+  /** 窗口内累计图片数（含当前消息） */
+  windowCount: number
+  /** 达到阈值但还在冷却期 */
+  cooling: boolean
+  /** 最终是否应该发提醒 */
+  fire: boolean
+}
+
+type Bucket = {
+  /** 窗口内每张图片的到达时间，按时间升序 */
+  hits: number[]
+  lastRemindAt: number
+}
+
+export type AntispamMetric = {
+  images: number
+  textLength: number
+}
+
+const staleBucketLimit = 5000
+
+export class AntispamTracker {
+  private readonly buckets = new Map<string, Bucket>()
+
+  get size() {
+    return this.buckets.size
+  }
+
+  /** 记录一条消息（图片数 + 正文字数），返回本轮判定结果 */
+  record(key: string, metric: AntispamMetric, now: number, rule: AntispamRule): AntispamVerdict {
+    const images = Math.max(0, Math.trunc(metric.images))
+    const textCount = Math.max(0, Math.trunc(metric.textLength))
+    const windowMs = Math.max(1, rule.windowSeconds) * 1000
+    const cooldownMs = Math.max(0, rule.cooldownSeconds) * 1000
+
+    let bucket = this.buckets.get(key)
+    if (!bucket) {
+      bucket = { hits: [], lastRemindAt: Number.NEGATIVE_INFINITY }
+      this.buckets.set(key, bucket)
+    }
+    const current = bucket
+
+    for (let index = 0; index < images; index += 1) current.hits.push(now)
+
+    const burstMs = Math.max(0, rule.burstSeconds) * 1000
+    // 保留时长取窗口和连发间隔的较大值，避免连发窗口比统计窗口长时看不到旧图
+    const retentionMs = Math.max(windowMs, burstMs)
+    const cutoff = now - retentionMs
+    let drop = 0
+    while (drop < current.hits.length && current.hits[drop] < cutoff) drop += 1
+    if (drop > 0) current.hits.splice(0, drop)
+
+    // 两个维度都从尾部往前数，hits 天然按时间升序
+    const countSince = (from: number) => {
+      let total = 0
+      for (let index = current.hits.length - 1; index >= 0; index -= 1) {
+        if (current.hits[index] < from) break
+        total += 1
+      }
+      return total
+    }
+
+    const windowCount = countSince(now - windowMs)
+    // 连发合并：QQ 多选发图有时会拆成多条单图消息（间隔 1 秒左右），按短间隔合并再比阈值
+    const burstCount = burstMs > 0 ? countSince(now - burstMs) : images
+
+    const hitSingle = rule.mode !== 'window' && images >= Math.max(1, rule.threshold)
+    const hitBurst = rule.mode !== 'window' && burstMs > 0 && burstCount >= Math.max(1, rule.threshold)
+    const hitText = rule.textThreshold > 0 && textCount >= rule.textThreshold
+    const hitWindow = rule.mode !== 'single' && windowCount >= Math.max(1, rule.windowThreshold)
+    const hitRule: AntispamVerdict['rule'] = hitSingle
+      ? 'single'
+      : hitBurst ? 'burst' : hitText ? 'text' : hitWindow ? 'window' : null
+    const cooling = Boolean(hitRule) && now - bucket.lastRemindAt < cooldownMs
+    const fire = Boolean(hitRule) && !cooling
+
+    if (fire) bucket.lastRemindAt = now
+    if (this.buckets.size > staleBucketLimit) this.prune(now, windowMs * 2)
+
+    return {
+      hit: Boolean(hitRule),
+      rule: hitRule,
+      singleCount: images,
+      burstCount,
+      textCount,
+      windowCount,
+      cooling,
+      fire
+    }
+  }
+
+  /** 丢掉长时间没有新图的人，避免群多时 Map 无限增长 */
+  prune(now: number, maxAgeMs: number) {
+    for (const [key, bucket] of this.buckets) {
+      const last = bucket.hits[bucket.hits.length - 1]
+      if (last === undefined || now - last > maxAgeMs) this.buckets.delete(key)
+    }
+  }
+
+  /** 测试用 */
+  reset(key?: string) {
+    if (key === undefined) this.buckets.clear()
+    else this.buckets.delete(key)
+  }
+}
+
+/** 统计一条消息里的图片段数量；合并转发卡片是单个 forward 段，不会被算进来 */
+export const countImageElements = (elements: Array<{ type?: string }> | undefined) => {
+  if (!elements || elements.length === 0) return 0
+  let total = 0
+  for (const element of elements) {
+    if (element?.type === 'image') total += 1
+  }
+  return total
+}
+
+/** 统计一条消息的正文长度：只算 text 段，@、表情、卡片都不算；按码点算，避免 emoji 被算成两个字 */
+export const countTextLength = (elements: Array<{ type?: string, text?: string }> | undefined) => {
+  if (!elements || elements.length === 0) return 0
+  let total = 0
+  for (const element of elements) {
+    if (element?.type === 'text' && typeof element.text === 'string') {
+      total += Array.from(element.text.trim()).length
+    }
+  }
+  return total
+}
+
+type SignatureElement = {
+  type?: string
+  text?: string
+  targetId?: string
+  md5?: string
+  fid?: string
+  file?: string
+  id?: string | number
+}
+
+/** 图片在不同协议端拿到的 url 里 rkey 不同，但 fileid/md5 是一致的，用它当身份 */
+const imageIdentity = (element: SignatureElement) => {
+  const direct = element.md5 || element.fid
+  if (direct) return direct
+  const file = element.file ?? ''
+  const fileid = /[?&]fileid=([^&]+)/.exec(file)?.[1]
+  if (fileid) return fileid
+  return file.replace(/[?&](?:rkey|term|is_origin)=[^&]*/g, '')
+}
+
+/**
+ * 消息内容指纹。
+ * 同一个群挂了多个 Bot 时，一条消息会被每个 Bot 各投递一次，
+ * 靠指纹 + 短 TTL 去重，避免张数翻倍、提醒发两条。
+ */
+export const messageSignature = (elements: SignatureElement[] | undefined) => {
+  if (!elements || elements.length === 0) return ''
+  const parts: string[] = []
+  for (const element of elements) {
+    if (element.type === 'image') {
+      const identity = imageIdentity(element)
+      // 拿不到稳定身份就不去重，宁可多记一次也不能把两张不同的图合并
+      if (!identity) return ''
+      parts.push(`i:${identity}`)
+      continue
+    }
+    if (element.type === 'text') {
+      parts.push(`t:${(element.text ?? '').trim()}`)
+      continue
+    }
+    if (element.type === 'at') {
+      parts.push(`a:${element.targetId ?? ''}`)
+      continue
+    }
+    if (element.type === 'longMsg') {
+      parts.push(`l:${String(element.id ?? '')}`)
+      continue
+    }
+    parts.push(`o:${element.type ?? ''}`)
+  }
+  return createHash('md5').update(parts.join('|')).digest('hex')
+}

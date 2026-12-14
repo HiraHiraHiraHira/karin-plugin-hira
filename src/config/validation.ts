@@ -26,6 +26,12 @@ const numberRules: ValidationRule[] = [
   { path: 'runtime.maxPreviewCoverBytes', label: 'runtime.maxPreviewCoverBytes', min: 64 * 1024, max: 50 * 1024 * 1024 },
   { path: 'runtime.maxTempBytes', label: 'runtime.maxTempBytes', min: 100 * 1024 * 1024, max: 20 * 1024 * 1024 * 1024 },
   { path: 'translate.timeoutSeconds', label: 'translate.timeoutSeconds', min: 1, max: 120 },
+  { path: 'antispam.threshold', label: 'antispam.threshold', min: 1, max: 50 },
+  { path: 'antispam.burstSeconds', label: 'antispam.burstSeconds', min: 0, max: 60 },
+  { path: 'antispam.textThreshold', label: 'antispam.textThreshold', min: 0, max: 5000 },
+  { path: 'antispam.windowSeconds', label: 'antispam.windowSeconds', min: 10, max: 86400 },
+  { path: 'antispam.windowThreshold', label: 'antispam.windowThreshold', min: 1, max: 100 },
+  { path: 'antispam.cooldownSeconds', label: 'antispam.cooldownSeconds', min: 10, max: 86400 },
   { path: 'ai.maxInputChars', label: 'ai.maxInputChars', min: 1000, max: 200000 }
 ]
 
@@ -33,6 +39,7 @@ const bilibiliCodecs = ['auto', 'av1', 'hevc', 'avc']
 const bilibiliQualities = ['16', '32', '64', '80', '112', '116', '120']
 const douyinQualities = ['adapt', '540p', '720p', '1080p', '2k', '4k']
 const musicSources = ['netease', 'qq', 'kuwo', 'kugou', 'bilibili']
+const antispamModes = ['single', 'window', 'both']
 
 const urlPaths: Array<{ path: string, allowEmpty?: boolean, allowCredentials?: boolean, commaSeparated?: boolean }> = [
   { path: 'music.api.neteaseBaseUrl' },
@@ -177,6 +184,7 @@ export const validateHiraConfig = (config: HiraConfig): string[] => {
     validateEnum(getPathValue(config, 'resolver.bilibili.quality'), 'resolver.bilibili.quality', bilibiliQualities),
     validateEnum(getPathValue(config, 'resolver.bilibili.codec'), 'resolver.bilibili.codec', bilibiliCodecs),
     validateEnum(getPathValue(config, 'resolver.douyin.quality'), 'resolver.douyin.quality', douyinQualities),
+    validateEnum(getPathValue(config, 'antispam.mode'), 'antispam.mode', antispamModes),
     ...urlPaths.flatMap(rule => validateUrlPath(config, rule))
   ].filter((message): message is string => Boolean(message))
 }
