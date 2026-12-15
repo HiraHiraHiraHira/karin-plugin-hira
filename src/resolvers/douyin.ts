@@ -252,7 +252,7 @@ export const classifyDouyinUrl = (url: string): DouyinTarget => {
  */
 const createDouyinVerifyFp = () => {
   const base = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-  const slots = new Array<string>(36).fill('')
+  const slots = Array.from({ length: 36 }, () => '')
   for (const index of [8, 13, 18, 23]) slots[index] = '_'
   slots[14] = '4'
   for (let index = 0; index < 36; index += 1) {

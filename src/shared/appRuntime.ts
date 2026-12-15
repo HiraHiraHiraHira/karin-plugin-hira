@@ -47,3 +47,36 @@ export const isGroupModuleEnabled = (e: Message, moduleId: string) => {
   if (!groupId) return true
   return isModuleEnabled(e.selfId, groupId, moduleId)
 }
+
+export type HiraGuardOptions = {
+  /** 功能级配置开关（如 `() => Config.translate.enabled`） */
+  enabled?: () => boolean
+  /** 群级功能开关模块 id（如 `'translate'` / `'summary'`）；细粒度子模块可在 handler 内自行再判 */
+  module?: string
+  /** 权限门禁：`'admin'`（群管/群主/主人）或 `'master'`（仅主人） */
+  permission?: 'admin' | 'master'
+  /** 权限不足时的自定义处理（如回复提示并返回 true）；未提供则静默放行 `next?.()` */
+  onDenied?: (e: Message, next?: () => unknown) => Promise<unknown> | unknown
+}
+
+/**
+ * 命令入口统一守卫原语：集中收敛插件总开关、功能开关、群级模块开关和权限判断，
+ * 避免每个 `src/apps/*.ts` 重复手写前置 `if (...) return next?.()` 漏判。
+ */
+export const guardHiraHandler = (
+  options: HiraGuardOptions,
+  handler: (e: Message, next?: () => unknown) => Promise<unknown> | unknown
+) => async (e: Message, next?: () => unknown) => {
+  if (!isHiraAppEnabled()) return next?.()
+  if (options.enabled && !options.enabled()) return next?.()
+  if (options.module && !isGroupModuleEnabled(e, options.module)) return next?.()
+
+  if (options.permission === 'master' && !e.isMaster) {
+    return options.onDenied ? options.onDenied(e, next) : next?.()
+  }
+  if (options.permission === 'admin' && !isAdminOrMaster(e)) {
+    return options.onDenied ? options.onDenied(e, next) : next?.()
+  }
+
+  return handler(e, next)
+}

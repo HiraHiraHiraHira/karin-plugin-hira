@@ -2,7 +2,7 @@ import karin from 'node-karin'
 
 import { replyText } from '@/services/message'
 import { cardStatusSnapshot } from '@/services/musicCard'
-import { isAdminOrMaster, isHiraAppEnabled } from '@/shared/appRuntime'
+import { guardHiraHandler } from '@/shared/appRuntime'
 
 export const musicCardStatusReg = /^#?(?:(?:hira|hi)\s*)?点歌卡片状态$/i
 
@@ -41,14 +41,15 @@ export const musicCardStatusText = () => {
   return lines.join('\n')
 }
 
-export const musicCardStatus = karin.command(musicCardStatusReg, async (e, next) => {
-  if (!isHiraAppEnabled()) return next?.()
-  if (!isAdminOrMaster(e)) {
+export const musicCardStatus = karin.command(musicCardStatusReg, guardHiraHandler({
+  permission: 'admin',
+  onDenied: async (e) => {
     await replyText(e, '仅管理员/群主/机器人主人可执行该命令。')
     return true
   }
+}, async (e) => {
   await replyText(e, musicCardStatusText())
   return true
-}, {
+}), {
   name: 'Hira-点歌卡片状态'
 })

@@ -1,0 +1,34 @@
+{
+  "note": {
+    "noteDetailMap": {
+      "66f1a2b3c4d5e6f708091011": {
+        "note": {
+          "noteId": "66f1a2b3c4d5e6f708091011",
+          "type": "normal",
+          "title": "极简桌面改造记录｜两张桌子搞定工作与剪辑",
+          "desc": "把所有线材都收进桌下走线槽之后，整个人清爽了好多。\n#桌搭 #极简书房",
+          "time": 1733900000000,
+          "ipLocation": "浙江",
+          "user": {
+            "nickname": "桌面研究所",
+            "avatar": "https://sns-avatar-qc.xhscdn.com/avatar/sanitized_xhs.jpg"
+          },
+          "tagList": [
+            { "name": "桌搭" },
+            { "name": "极简书房" }
+          ],
+          "imageList": [
+            {
+              "urlPre": "https://sns-webpic-qc.xhscdn.com/2026/desk1_pre!nd_prv_wlteh_webp_3",
+              "urlDefault": "https://sns-webpic-qc.xhscdn.com/2026/desk1_full!nd_dft_wlteh_webp_3"
+            },
+            {
+              "urlPre": "https://sns-webpic-qc.xhscdn.com/2026/desk2_pre!nd_prv_wlteh_webp_3",
+              "urlDefault": "https://sns-webpic-qc.xhscdn.com/2026/desk2_full!nd_dft_wlteh_webp_3"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

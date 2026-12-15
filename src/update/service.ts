@@ -66,7 +66,8 @@ const gitVersionFallbackText = (title: string, local: string, remote?: string, e
   ...extraLines
 ].join('\n')
 
-const stripAnsi = (value: string) => value.replace(/\u001b\[[0-9;]*m/g, '')
+const ansiEscapeReg = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, 'g')
+const stripAnsi = (value: string) => value.replace(ansiEscapeReg, '')
 
 const updateDetailLines = (value?: string) => (
   stripAnsi(value || '')

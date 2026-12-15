@@ -21,11 +21,15 @@ vi.mock('@/runtime/downloader', async () => {
   return { downloadFile: runtimeMocks.downloadFile }
 })
 
-vi.mock('@/runtime/temp', () => {
+vi.mock('@/runtime/temp', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/runtime/temp')>()
   runtimeMocks.createTempFilePath.mockImplementation((_scope: string, ext: string) => (
     path.join(os.tmpdir(), `hira-media-retry-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`)
   ))
-  return { createTempFilePath: runtimeMocks.createTempFilePath }
+  return {
+    ...actual,
+    createTempFilePath: runtimeMocks.createTempFilePath
+  }
 })
 
 describe('sendWithMediaRetry', () => {

@@ -1,0 +1,34 @@
+{
+  "status": "ok",
+  "result": {
+    "link": {
+      "linkid": 99887766,
+      "title": "Steam 秋促必买清单：10 款耐玩独立游戏推荐",
+      "thumb": "https://cdn.max-c.com/heybox/dailynews/img/cover_sanitized.jpg?imageMogr2/thumbnail/!50p",
+      "ip_location": "上海",
+      "create_at": 1734000000,
+      "hashtags": [
+        { "name": "Steam" },
+        { "name": "独立游戏" }
+      ],
+      "user": {
+        "username": "黑盒老玩家",
+        "avatar": "https://cdn.max-c.com/heybox/avatar/sanitized_user.png"
+      },
+      "text": "[{\"type\":\"text\",\"text\":\"整理了今年史低且口碑极佳的 10 款独立游戏，\\n按耐玩度排序：\"},{\"type\":\"img\",\"url\":\"https://cdn.max-c.com/heybox/bbs/img/shot1.png\"},{\"type\":\"html\",\"text\":\"<p>第一款：Balatro &amp; Slay the Spire 双厨狂喜。</p>\"}]"
+    },
+    "comments": [
+      {
+        "comment": [
+          {
+            "text": "第一款直接干掉我 200 小时",
+            "user": { "username": "路人甲" },
+            "ip_location": "北京",
+            "up": 128,
+            "imgs": []
+          }
+        ]
+      }
+    ]
+  }
+}

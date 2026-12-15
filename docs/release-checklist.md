@@ -4,11 +4,8 @@
 
 ## 自动验证
 
-- [ ] `pnpm typecheck`
-- [ ] `pnpm test`
-- [ ] `pnpm build`
-- [ ] `pnpm pack --dry-run`，确认包内包含 `config/`、`lib/`、`resources/`、`README.md`、`CHANGELOG.md` 和 `docs/`。
-- [ ] 检查 `git diff --stat`，确认 Web 构建产物和 `lib/` 生成文件已随源码同步，且没有混入无关改动。
+- [ ] `pnpm verify:ci`（依次执行 `oxlint`、前后端 `tsc`、Vitest 含架构守卫/Fuzz/真实样本回放/协议矩阵/卡片布局检查、`pnpm build` 与 `pnpm pack --dry-run`）
+- [ ] `git diff --exit-code lib/ resources/web/`（CI 已强制门禁），确认 Web 构建产物和 `lib/` 生成文件已随源码同步，且没有混入无关改动。
 
 ## 配置与安全
 

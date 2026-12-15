@@ -1,7 +1,7 @@
-import * as node_karin19 from "node-karin";
+import * as node_karin22 from "node-karin";
 import { Message } from "node-karin";
 
-// src/apps/help.d.ts
+//#region src/apps/help.d.ts
 /** R apps/help.js 的别名表：菜单/help/说明/功能/指令/使用说明 都算帮助命令。 */
 declare const helpAliases: string[];
 declare const helpReg: RegExp;
@@ -31,7 +31,8 @@ declare const helpMenu: ({
 })[];
 declare const helpFallbackText: () => string;
 declare const replyHelp: (e: Message) => Promise<void>;
-declare const help: node_karin19.Command<keyof node_karin19.MessageEventMap>;
+declare const help: node_karin22.Command<keyof node_karin22.MessageEventMap>;
 //# sourceMappingURL=help.d.ts.map
+//#endregion
 export { help, helpAliases, helpFallbackText, helpMenu, helpReg, replyHelp };
 //# sourceMappingURL=help.d.ts.map

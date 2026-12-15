@@ -1,0 +1,38 @@
+{
+  "status": {
+    "id": "5109876543210987",
+    "mblogid": "P3AbCdEfG",
+    "created_at": "Mon Dec 14 10:00:00 +0800 2026",
+    "region_name": "发布于 广东",
+    "text": "短文预览 <a href=\"https://weibo.com\">展开全文</a>",
+    "longTextContent": "今天把旧服务器迁移到了新环境。<br/>1. 临时目录统一挂载到共享 temp<br/>2. 补齐了前后端配置一致校验",
+    "user": {
+      "screen_name": "运维随笔",
+      "profile_image_url": "https://tvax1.sinaimg.cn/crop.0.0.180.180/sanitized_wb.jpg"
+    },
+    "pic_infos": {
+      "p1": {
+        "thumbnail": { "url": "https://wx1.sinaimg.cn/thumbnail/sanitized_wb_1.jpg" },
+        "large": { "url": "https://wx1.sinaimg.cn/large/sanitized_wb_1.jpg" },
+        "largest": { "url": "https://wx1.sinaimg.cn/oslarge/sanitized_wb_1.jpg" }
+      },
+      "p2": {
+        "large": { "url": "https://wx2.sinaimg.cn/large/sanitized_wb_2.jpg" }
+      }
+    }
+  },
+  "comments": {
+    "ok": 1,
+    "data": {
+      "data": [
+        {
+          "text": "这套共享 temp 挂载太实用了<span class=\"url-icon\"></span>",
+          "like_count": 42,
+          "created_at": "Mon Dec 14 10:15:00 +0800 2026",
+          "source": "来自北京",
+          "user": { "screen_name": "评论同学" }
+        }
+      ]
+    }
+  }
+}

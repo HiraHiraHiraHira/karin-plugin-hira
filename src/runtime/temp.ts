@@ -46,6 +46,61 @@ export const createTempFilePath = (scope: string, ext: string) => {
   return path.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2)}.${cleanExt}`)
 }
 
+const safeRemoveTempFile = (filePath: string | undefined) => {
+  if (!filePath) return
+  try {
+    fs.rmSync(filePath, { force: true })
+  } catch {
+    // 清理临时文件失败不影响主流程（如文件仍被协议端占用）
+  }
+}
+
+export type TempScope = {
+  /** 在当前作用域内生成并登记一个临时文件路径；离开作用域时自动删除，除非调用 retain 保留 */
+  createPath: (ext: string) => string
+  /** 登记一个已创建的临时路径，交由当前作用域统一回收 */
+  track: (filePath: string) => string
+  /** 将最终产物移出自动回收清单（用于交给下游发送侧的文件） */
+  retain: <T extends string | undefined>(filePath: T) => T
+  /** 立即清理已不再需要的中间文件并取消登记 */
+  release: (filePath: string | undefined) => void
+}
+
+/**
+ * 作用域化的临时文件生命周期原语：确保任意中途异常或提前返回都不会泄漏中间产物，
+ * 只有显式 `retain()` 的最终产物会被保留。
+ */
+export const withTempScope = async <T>(scope: string, fn: (temp: TempScope) => Promise<T>): Promise<T> => {
+  const tracked = new Set<string>()
+  const temp: TempScope = {
+    createPath: (ext) => {
+      const filePath = createTempFilePath(scope, ext)
+      tracked.add(filePath)
+      return filePath
+    },
+    track: (filePath) => {
+      tracked.add(filePath)
+      return filePath
+    },
+    retain: (filePath) => {
+      if (filePath) tracked.delete(filePath)
+      return filePath
+    },
+    release: (filePath) => {
+      if (!filePath) return
+      tracked.delete(filePath)
+      safeRemoveTempFile(filePath)
+    }
+  }
+
+  try {
+    return await fn(temp)
+  } finally {
+    for (const filePath of tracked) safeRemoveTempFile(filePath)
+    tracked.clear()
+  }
+}
+
 const visitFiles = (root: string, callback: (filePath: string, stat: fs.Stats) => void) => {
   const resolvedRoot = path.resolve(root)
   if (!fs.existsSync(resolvedRoot)) return

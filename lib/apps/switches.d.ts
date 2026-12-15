@@ -1,7 +1,7 @@
 import * as node_karin13 from "node-karin";
 import { Message } from "node-karin";
 
-// src/apps/switches.d.ts
+//#region src/apps/switches.d.ts
 
 /**
  * 回执必须把动词放在前面：「点歌已开启」以「点歌」开头，同群另一个 Bot 会把它当成
@@ -17,5 +17,6 @@ declare const switchHandler: (e: Message, next?: () => unknown) => Promise<unkno
 declare const switchesCommand: node_karin13.Command<keyof node_karin13.MessageEventMap>;
 //# sourceMappingURL=switches.d.ts.map
 
+//#endregion
 export { switchHandler, switchesCommand, toggleText };
 //# sourceMappingURL=switches.d.ts.map

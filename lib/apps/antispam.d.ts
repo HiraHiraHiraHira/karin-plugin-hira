@@ -1,6 +1,6 @@
 import { GroupMessage } from "node-karin";
 
-// src/apps/antispam.d.ts
+//#region src/apps/antispam.d.ts
 /** 群号白名单：空 = 所有群；支持逗号/空格/换行分隔 */
 declare const parseGroupIds: (raw: string) => string[];
 declare const handleAntispam: (e: GroupMessage) => Promise<void>;
@@ -8,5 +8,6 @@ declare const handleAntispam: (e: GroupMessage) => Promise<void>;
 declare const antispam: number;
 //# sourceMappingURL=antispam.d.ts.map
 
+//#endregion
 export { antispam, handleAntispam, parseGroupIds };
 //# sourceMappingURL=antispam.d.ts.map

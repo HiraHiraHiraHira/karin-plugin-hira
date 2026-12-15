@@ -36,4 +36,29 @@ describe('app runtime config', () => {
 
     expect(isHiraAppEnabled()).toBe(false)
   })
+
+  it('guardHiraHandler short-circuits to next() when disabled or unauthorized and invokes handler when allowed', async () => {
+    const { guardHiraHandler } = await import('@/shared/appRuntime')
+    const inner = vi.fn(async () => 'handled')
+    const next = vi.fn(() => 'passed')
+
+    configMock.app.enabled = false
+    const guarded = guardHiraHandler({ permission: 'master' }, inner)
+    expect(await guarded({ isMaster: true } as never, next)).toBe('passed')
+    expect(inner).not.toHaveBeenCalled()
+
+    configMock.app.enabled = true
+    expect(await guarded({ isMaster: false } as never, next)).toBe('passed')
+    expect(inner).not.toHaveBeenCalled()
+
+    expect(await guarded({ isMaster: true } as never, next)).toBe('handled')
+    expect(inner).toHaveBeenCalledTimes(1)
+
+    const onDenied = vi.fn(() => 'denied')
+    const adminGuarded = guardHiraHandler({ permission: 'admin', onDenied }, inner)
+    expect(await adminGuarded({ isMaster: false, isAdmin: false } as never, next)).toBe('denied')
+    expect(onDenied).toHaveBeenCalledTimes(1)
+
+    configMock.app.enabled = false
+  })
 })

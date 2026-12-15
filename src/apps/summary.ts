@@ -4,7 +4,7 @@ import { Config } from '@/config'
 import { hostnameOf } from '@/resolvers/url'
 import { replyPlainText, replyText } from '@/services/message'
 import { sendForwardOrFallback } from '@/services/resolverForward'
-import { errorMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
+import { errorMessage, guardHiraHandler } from '@/shared/appRuntime'
 import { describeSummarySource, isAutoSummaryHost, summarizeUrl } from '@/summary/service'
 
 /** 显式命令：#总结一下 <链接>（链接后允许跟多余文字，按第一条 http(s) 链接处理）。 */
@@ -59,10 +59,9 @@ const runSummary = async (e: Message, url: string) => {
   }
 }
 
-export const summaryHandler = async (e: Message, next?: () => unknown) => {
-  if (!isHiraAppEnabled()) return next?.()
-  if (!isGroupModuleEnabled(e, 'summary')) return next?.()
-
+export const summaryHandler = guardHiraHandler({
+  module: 'summary'
+}, async (e: Message, next?: () => unknown) => {
   const message = e.msg.trim()
   if (!summaryCommandReg.test(message)) return next?.()
 
@@ -75,14 +74,13 @@ export const summaryHandler = async (e: Message, next?: () => unknown) => {
 
   await runSummary(e, url)
   return true
-}
+})
 
-export const summaryAutoHandler = async (e: Message, next?: () => unknown) => {
-  if (!isHiraAppEnabled()) return next?.()
+export const summaryAutoHandler = guardHiraHandler({
+  enabled: () => Config.ai.summaryEnabled,
+  module: 'summary'
+}, async (e: Message, next?: () => unknown) => {
   const ai = Config.ai
-  if (!ai.summaryEnabled) return next?.()
-  if (!isGroupModuleEnabled(e, 'summary')) return next?.()
-
   const message = e.msg.trim()
   if (summaryCommandReg.test(message)) return next?.()
 
@@ -92,7 +90,7 @@ export const summaryAutoHandler = async (e: Message, next?: () => unknown) => {
 
   await runSummary(e, url)
   return true
-}
+})
 
 export const summary = karin.command(summaryCommandReg, summaryHandler, {
   name: 'Hira-AI总结',

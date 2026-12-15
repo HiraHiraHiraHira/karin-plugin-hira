@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { Config } from '@/config'
 import { downloadFile } from '@/runtime/downloader'
-import { createTempFilePath } from '@/runtime/temp'
+import { createTempFilePath, withTempScope } from '@/runtime/temp'
 
 /**
  * 带签名的查询参数名(大小写不敏感, 覆盖 cos/oss/aws 的 `x-expires` / `X-Amz-Signature` 前缀写法).
@@ -139,16 +139,6 @@ export const downloadImageToLocal = async (url: string) => {
   }
 }
 
-const cleanupTempFiles = (files: string[]) => {
-  for (const file of files) {
-    try {
-      fs.rmSync(file, { force: true })
-    } catch {
-      // 忽略清理失败
-    }
-  }
-}
-
 /**
  * 先正常发; 失败后把远程图片下载到本地(带域名 Referer + 随机字节)重发,
  * 再失败则退回改查询参数改 hash 的轻量重试. 两条兜底都无效时抛首次错误.
@@ -157,22 +147,21 @@ export const sendWithMediaRetry = async <P>(send: (payload: P) => Promise<unknow
   try {
     return await send(payload)
   } catch (firstError) {
-    const downloadedFiles: string[] = []
     try {
-      const localized = await rewriteImageUrls(payload, async url => {
-        try {
-          const localPath = await downloadImageToLocal(url)
-          downloadedFiles.push(localPath)
-          return localPath
-        } catch {
-          return undefined
-        }
+      const sent = await withTempScope('retry', async (temp) => {
+        const localized = await rewriteImageUrls(payload, async url => {
+          try {
+            return temp.track(await downloadImageToLocal(url))
+          } catch {
+            return undefined
+          }
+        })
+        if (!localized.changed) return { ok: false as const }
+        return { ok: true as const, value: await send(localized.value as P) }
       })
-      if (localized.changed) return await send(localized.value as P)
+      if (sent.ok) return sent.value
     } catch {
       // 本地化失败就继续尝试轻量重试.
-    } finally {
-      cleanupTempFiles(downloadedFiles)
     }
 
     try {

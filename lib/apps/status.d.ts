@@ -1,14 +1,15 @@
-import * as node_karin7 from "node-karin";
+import * as node_karin15 from "node-karin";
 import { Message } from "node-karin";
 
-// src/apps/status.d.ts
+//#region src/apps/status.d.ts
 declare const statusReg: RegExp;
 declare const cleanupReg: RegExp;
 declare const statusText: () => string;
 declare const replyStatus: (e: Message) => Promise<void>;
-declare const status: node_karin7.Command<keyof node_karin7.MessageEventMap>;
-declare const cleanup: node_karin7.Command<keyof node_karin7.MessageEventMap>;
+declare const status: node_karin15.Command<keyof node_karin15.MessageEventMap>;
+declare const cleanup: node_karin15.Command<keyof node_karin15.MessageEventMap>;
 //# sourceMappingURL=status.d.ts.map
 
+//#endregion
 export { cleanup, cleanupReg, replyStatus, status, statusReg, statusText };
 //# sourceMappingURL=status.d.ts.map

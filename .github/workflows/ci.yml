@@ -32,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Lint
+        run: pnpm lint
+
       - name: Type check
         run: pnpm typecheck
 
@@ -40,6 +43,9 @@ jobs:
 
       - name: Build runtime and Web UI
         run: pnpm build
+
+      - name: Verify committed build artifacts are in sync
+        run: git diff --exit-code lib/ resources/web/
 
       - name: Package smoke test
         run: pnpm pack --dry-run

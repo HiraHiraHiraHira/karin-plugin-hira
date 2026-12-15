@@ -8,7 +8,7 @@ import { Config } from '@/config'
 import type { ResolvedPost, ResolverVideo } from '@/resolvers/types'
 import { downloadFile } from '@/runtime/downloader'
 import { runFfmpeg } from '@/runtime/ffmpeg'
-import { createTempFilePath } from '@/runtime/temp'
+import { withTempScope, type TempScope } from '@/runtime/temp'
 
 import type { ReplyHelperOptions } from './message'
 
@@ -68,15 +68,6 @@ const isVideoTooLargeError = (error: unknown) => /video file too large|upload_gr
 
 const canUploadFile = (e: Message) => ['group', 'friend'].includes(e.contact.scene) && typeof e.bot.uploadFile === 'function'
 
-const safeRemoveTemp = (file: string | undefined) => {
-  if (!file) return
-  try {
-    fs.rmSync(file, { force: true })
-  } catch {
-    // 清理中间临时文件失败不影响发送流程
-  }
-}
-
 const isRemoteMedia = (url: string) => /^https?:\/\//i.test(url)
 
 /**
@@ -119,9 +110,9 @@ const videoExtension = (url: string) => {
  * resolve 阶段只登记直链, 真正的下载/合并/转封装留到发送时按需执行,
  * 避免解析阶段长时间阻塞首条回复, 也避免用户没等到结果却已下载大文件.
  */
-const downloadResolverMedia = async (url: string, ext: string, referer?: string) => {
+const downloadResolverMedia = async (temp: TempScope, url: string, ext: string, referer?: string) => {
   const runtimeConfig = Config.runtime
-  const output = createTempFilePath('video', ext)
+  const output = temp.createPath(ext)
   await downloadFile({
     url,
     output,
@@ -148,17 +139,17 @@ const tryFfmpeg = async (options: Parameters<typeof runFfmpeg>[0]) => {
 /**
  * 发送时准备视频: 远程直链先下载(沿用 runtime 体积上限), 有独立音轨则合并,
  * 再按需做 QQ 兼容转封装; 本地视频保持原样, 不重复转码.
- * 中间产物（原始分轨、未转封装视频）在下一步成功后立即清理，只保留最终发出的文件。
+ * 所有中间产物（原始分轨、未转封装视频、失败半成品）均由 `withTempScope` 自动回收，只保留最终发出的文件。
  */
-const audioTrackOrDefault = async (audioUrl: string | undefined, referer?: string) => {
-  if (!audioUrl) return { file: undefined as string | undefined, owned: false }
-  if (!isRemoteMedia(audioUrl)) return { file: audioUrl, owned: false }
+const audioTrackOrDefault = async (temp: TempScope, audioUrl: string | undefined, referer?: string) => {
+  if (!audioUrl) return undefined
+  if (!isRemoteMedia(audioUrl)) return audioUrl
   try {
-    return { file: await downloadResolverMedia(audioUrl, 'm4a', referer), owned: true }
+    return await downloadResolverMedia(temp, audioUrl, 'm4a', referer)
   } catch (error) {
     // 音轨失败不应丢掉已下载的视频: 跳过合并, 继续发视频本体 (R 同款降级).
     logger.warn(`[hira] audio track download failed, sending video only: ${error instanceof Error ? error.message : String(error)}`)
-    return { file: undefined, owned: false }
+    return undefined
   }
 }
 
@@ -167,31 +158,32 @@ export const prepareResolverVideo = async (video: ResolverVideo, options?: { ref
   if (!sourceUrl) return undefined
   // HLS 播放列表必须先合并分片, 发送侧没有该能力, 绝不把 playlist 当媒体文件发送.
   if (/\.m3u8(?:$|[?#])/i.test(sourceUrl)) throw new Error('暂不支持 HLS (m3u8) 直链，请点击原链接观看')
-  const audio = await audioTrackOrDefault(video.audioUrl?.trim(), options?.referer)
-  const remote = isRemoteMedia(sourceUrl)
 
-  try {
+  return withTempScope('video', async (temp) => {
+    const audioFile = await audioTrackOrDefault(temp, video.audioUrl?.trim(), options?.referer)
+    const remote = isRemoteMedia(sourceUrl)
+
     if (!remote) {
-      if (!audio.file) return sourceUrl
+      if (!audioFile) return sourceUrl
       const merged = await tryFfmpeg({
         format: 'merge',
         videoInput: sourceUrl,
-        audioInput: audio.file,
-        output: createTempFilePath('video', 'mp4')
+        audioInput: audioFile,
+        output: temp.createPath('mp4')
       })
-      return merged || sourceUrl
+      return merged ? temp.retain(merged) : sourceUrl
     }
 
-    let videoFile = await downloadResolverMedia(sourceUrl, videoExtension(sourceUrl), options?.referer)
-    if (audio.file) {
+    let videoFile = await downloadResolverMedia(temp, sourceUrl, videoExtension(sourceUrl), options?.referer)
+    if (audioFile) {
       const merged = await tryFfmpeg({
         format: 'merge',
         videoInput: videoFile,
-        audioInput: audio.file,
-        output: createTempFilePath('video', 'mp4')
+        audioInput: audioFile,
+        output: temp.createPath('mp4')
       })
       if (merged) {
-        safeRemoveTemp(videoFile)
+        temp.release(videoFile)
         videoFile = merged
       }
     }
@@ -199,16 +191,14 @@ export const prepareResolverVideo = async (video: ResolverVideo, options?: { ref
     const remuxed = await tryFfmpeg({
       format: 'qq-video',
       input: videoFile,
-      output: createTempFilePath('video', 'mp4')
+      output: temp.createPath('mp4')
     })
     if (remuxed) {
-      safeRemoveTemp(videoFile)
-      return remuxed
+      temp.release(videoFile)
+      return temp.retain(remuxed)
     }
-    return videoFile
-  } finally {
-    if (audio.owned) safeRemoveTemp(audio.file)
-  }
+    return temp.retain(videoFile)
+  })
 }
 
 type ReplyTextFn = (e: Message, text: string, options?: ReplyHelperOptions) => Promise<void>

@@ -1,0 +1,32 @@
+{
+  "status_code": 0,
+  "aweme_detail": {
+    "aweme_id": "7412345678901234567",
+    "desc": "秋日京都散步胶片感 #摄影 #京都 #胶片",
+    "create_time": 1730000000,
+    "author": {
+      "nickname": "街拍日记",
+      "avatar_thumb": {
+        "url_list": ["https://p3-pc.douyinpic.com/img/sanitized_avatar.jpeg"]
+      }
+    },
+    "images": [
+      {
+        "url_list": [
+          "https://p3-pc-sign.douyinpic.com/tos-cn-i-0813/photo1~tplv-dy-water.jpeg",
+          "https://p3-pc-sign.douyinpic.com/tos-cn-i-0813/photo1.jpeg"
+        ]
+      },
+      {
+        "url_list": [
+          "https://p3-pc-sign.douyinpic.com/tos-cn-i-0813/photo2.jpeg"
+        ]
+      }
+    ],
+    "statistics": {
+      "digg_count": 42100,
+      "comment_count": 890,
+      "share_count": 3120
+    }
+  }
+}

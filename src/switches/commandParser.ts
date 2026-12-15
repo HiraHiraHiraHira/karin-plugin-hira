@@ -80,7 +80,7 @@ export const parseSwitchCommand = (message: string): SwitchCommand => {
   if (/^(?:开关|状态)$/i.test(rest)) return { type: 'status', groupId }
 
   // 单个模块的状态查询必须在切动词之前判断：`点歌开关` 会被 `关` 误切成 `点歌开`
-  if (/开关$/i.test(rest)) {
+  if (rest.endsWith('开关')) {
     const moduleId = resolveModuleId(rest.slice(0, -2))
     return { type: 'status', groupId, moduleId }
   }

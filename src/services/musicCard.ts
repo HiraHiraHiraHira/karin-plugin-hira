@@ -64,7 +64,7 @@ const breakerState = (channel: MusicCardChannel): BreakerState => {
 export const channelBlocked = (channel: MusicCardChannel, card: MusicCardConfig = cardConfig()) => {
   if (!observableChannels.has(channel)) return false
   const state = breakerState(channel)
-  const { failThreshold, cooldownSeconds } = card.breaker
+  const { failThreshold } = card.breaker
   if (state.failures < Math.max(1, failThreshold)) return false
   if (now() < state.blockedUntil) return true
   // 冷却结束，自动恢复

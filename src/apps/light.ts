@@ -12,7 +12,7 @@ import {
 } from '@/light/service'
 import { replyImage, replyPlainText } from '@/services/message'
 import { sendForwardOrFallback } from '@/services/resolverForward'
-import { errorMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
+import { errorMessage, guardHiraHandler, isGroupModuleEnabled } from '@/shared/appRuntime'
 
 const CAT_COUNT = 10
 
@@ -34,9 +34,9 @@ const sendImagesForward = async (e: Message, urls: string[], title: string) => {
   })
 }
 
-export const lightHandler = async (e: Message, next?: () => unknown) => {
-  if (!isHiraAppEnabled()) return next?.()
-  if (!Config.light.enabled) return next?.()
+export const lightHandler = guardHiraHandler({
+  enabled: () => Config.light.enabled
+}, async (e: Message, next?: () => unknown) => {
   const command = parseLightCommand(e.msg)
   if (command.type === 'none') return next?.()
 
@@ -86,7 +86,7 @@ export const lightHandler = async (e: Message, next?: () => unknown) => {
     await replyPlainText(e, errorMessage(error))
   }
   return true
-}
+})
 
 export const light = karin.command(lightCommandReg, lightHandler, {
   name: 'Hira-轻量命令'

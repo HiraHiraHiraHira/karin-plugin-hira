@@ -1,6 +1,6 @@
 import karin, { hooks } from 'node-karin'
 
-import { createConfiguredCommandRegExp, isHiraAppEnabled } from '@/shared/appRuntime'
+import { createConfiguredCommandRegExp, guardHiraHandler } from '@/shared/appRuntime'
 import { checkAndNotifyUpdate, handleHiraUpdate, handleHiraUpdateReply } from '@/update/service'
 import { resolveGitUpdateTarget, resolveUpdateCheckSource } from '@/update/source'
 import { UPDATE_LAST_CHECK_KEY, UPDATE_LOCK_KEY, UPDATE_MSGID_KEY } from '@/update/state'
@@ -20,11 +20,12 @@ export const updateReg = createConfiguredCommandRegExp('#Hira更新', ['hira\\s*
 
 export const hiraUpdateHook = hooks.message.friend(handleHiraUpdateReply, { priority: 100 })
 
-export const hiraUpdateCommand = karin.command(updateReg, async (e, next) => {
-  if (!isHiraAppEnabled() || !e.isMaster) return next?.()
+export const hiraUpdateCommand = karin.command(updateReg, guardHiraHandler({
+  permission: 'master'
+}, async (e) => {
   await handleHiraUpdate(e)
   return true
-}, {
+}), {
   name: 'Hira-更新'
 })
 

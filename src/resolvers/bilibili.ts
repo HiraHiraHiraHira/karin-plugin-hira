@@ -754,7 +754,8 @@ const resolveBilibiliDynamic = async (dynamicId: string, cookie: string): Promis
     }
     if (moduleType === 'MODULE_TYPE_TOP') {
       const display = asObject(asObject(module.module_top)?.display)
-      for (const pic of Array.isArray(asObject(display?.album)?.pics) ? asObject(display?.album)?.pics : []) {
+      const albumPics = asObject(display?.album)?.pics
+      for (const pic of Array.isArray(albumPics) ? albumPics : []) {
         const picUrl = asObject(pic)?.url
         if (typeof picUrl === 'string' && picUrl) {
           images.push(picUrl)

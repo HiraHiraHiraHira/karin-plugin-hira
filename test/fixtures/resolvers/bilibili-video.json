@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "bvid": "BV14A31eZEH8",
+    "aid": 1138472910,
+    "videos": 2,
+    "pic": "http://i0.hdslb.com/bfs/archive/sanitized_cover_01.jpg",
+    "title": "【实测】如何用属性测试和护栏守住 AI 写的代码",
+    "pubdate": 1734163200,
+    "desc": "00:00 开场\n02:15 为什么只靠提示词撑不住复杂项目\n08:40 实操：AST 架构守卫 + Fuzz",
+    "duration": 642,
+    "owner": {
+      "mid": 100001,
+      "name": "HiraLab",
+      "face": "https://i0.hdslb.com/bfs/face/sanitized_avatar.jpg"
+    },
+    "stat": {
+      "view": 128450,
+      "danmaku": 642,
+      "reply": 318,
+      "favorite": 5210,
+      "coin": 2940,
+      "share": 815,
+      "like": 9830
+    },
+    "cid": 258910441,
+    "pages": [
+      { "cid": 258910441, "page": 1, "part": "上篇：验证层" },
+      { "cid": 258910442, "page": 2, "part": "下篇：原语设计" }
+    ]
+  }
+}

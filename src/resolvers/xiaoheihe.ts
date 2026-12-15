@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import { fetchResolverJson } from '@/services/resolverHttp'
 
 import type { ResolvedPost, ResolverFailure, ResolverResult, RichCommentBlock, RichContentBlock } from './types'
-import { asRecord, firstInt as commentNumber, firstString, resolverFailure } from './utils'
+import { asRecord, decodeHtmlEntities, firstInt as commentNumber, firstString, resolverFailure } from './utils'
 
 export type XiaoheiheTargetType = 'bbs' | 'pc' | 'console' | 'mobile'
 
@@ -170,16 +170,18 @@ export const optimizeXiaoheiheImageUrl = (url: string | undefined) => {
 const asObject = (value: unknown): Record<string, any> | undefined => asRecord(value)
 
 const stripHtml = (html: string) => {
-  return html
-    .replace(/<a[^>]*?href="([^"]*?)"[^>]*?>(.*?)<\/a>/g, (_match, href: string, text: string) => {
-      const cleanText = text.replace(/<[^>]+>/g, '').trim()
-      const cleanHref = normalizeHeyboxHref(href.replace(/\\/g, ''))
-      if (!cleanText) return ''
-      return cleanHref.startsWith('http') ? `『${cleanText}』 (${cleanHref})` : `『${cleanText}』`
-    })
-    .replace(/<span[^>]*?data-emoji="([^"]*?)"[^>]*?>.*?<\/span>/g, (_match, emoji: string) => `[${emoji}]`)
-    .replace(/<\/p>|<\/h[1-6]>|<\/blockquote>|<br\s*\/?>/g, '\n')
-    .replace(/<[^>]+>/g, '')
+  return decodeHtmlEntities(
+    html
+      .replace(/<a[^>]*?href="([^"]*?)"[^>]*?>(.*?)<\/a>/g, (_match, href: string, text: string) => {
+        const cleanText = text.replace(/<[^>]+>/g, '').trim()
+        const cleanHref = normalizeHeyboxHref(href.replace(/\\/g, ''))
+        if (!cleanText) return ''
+        return cleanHref.startsWith('http') ? `『${cleanText}』 (${cleanHref})` : `『${cleanText}』`
+      })
+      .replace(/<span[^>]*?data-emoji="([^"]*?)"[^>]*?>.*?<\/span>/g, (_match, emoji: string) => `[${emoji}]`)
+      .replace(/<\/p>|<\/h[1-6]>|<\/blockquote>|<br\s*\/?>/g, '\n')
+      .replace(/<[^>]+>/g, '')
+  )
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
@@ -303,7 +305,7 @@ const parseTextEntities = (linkText: unknown, cards: Record<string, XiaoheiheGam
   const images: string[] = []
   const blocks: RichContentBlock[] = []
 
-  if (typeof linkText !== 'string' || !/^\s*[\[{]/.test(linkText)) {
+  if (typeof linkText !== 'string' || !/^\s*[[{]/.test(linkText)) {
     return { texts, images, blocks }
   }
 
@@ -484,7 +486,7 @@ const gamePriceText = (game: Record<string, any>, type: XiaoheiheTargetType) => 
 
 /** 帖子正文里 `data-gameid` 的内嵌游戏卡 id（去重，最多 3 个，避免一条帖子打 9 次接口）。 */
 export const extractXiaoheiheGameIds = (linkText: unknown) => {
-  if (typeof linkText !== 'string' || !/^\s*[\[{]/.test(linkText)) return []
+  if (typeof linkText !== 'string' || !/^\s*[[{]/.test(linkText)) return []
   try {
     const entities = JSON.parse(linkText)
     const list: unknown[] = Array.isArray(entities) ? entities : [entities]
