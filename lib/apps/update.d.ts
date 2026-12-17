@@ -1,4 +1,4 @@
-import * as node_karin4 from "node-karin";
+import * as node_karin25 from "node-karin";
 import { Message, checkPkgUpdate } from "node-karin";
 
 // src/update/service.d.ts
@@ -18,8 +18,8 @@ declare const UPDATE_MSGID_KEY = "hira:update:msgId";
 declare const UPDATE_LAST_CHECK_KEY = "hira:update:lastCheckAt";
 declare const updateReg: RegExp;
 declare const hiraUpdateHook: number;
-declare const hiraUpdateCommand: node_karin4.Command<keyof node_karin4.MessageEventMap>;
-declare const update: node_karin4.Task;
+declare const hiraUpdateCommand: node_karin25.Command<keyof node_karin25.MessageEventMap>;
+declare const update: node_karin25.Task;
 //# sourceMappingURL=update.d.ts.map
 
 export { UPDATE_LAST_CHECK_KEY, UPDATE_LOCK_KEY, UPDATE_MSGID_KEY, checkAndNotifyUpdate, handleHiraUpdate, handleHiraUpdateReply, hiraUpdateCommand, hiraUpdateHook, resolveGitUpdateTarget, resolveUpdateCheckSource, update, updateReg };

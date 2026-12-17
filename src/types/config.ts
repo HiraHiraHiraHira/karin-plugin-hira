@@ -179,6 +179,8 @@ export type AntispamConfig = {
   groupIds: string
   /** 只在这些群真发提醒，其它群自动降级为只记录；留空表示按 dryRun 统一处理 */
   liveGroupIds: string
+  /** 参与统计的 Bot 账号白名单（selfId，逗号/空格分隔）；留空表示所有接入 Bot 都统计 */
+  selfIds: string
   mode: AntispamMode
   /** 单条消息图片数达到多少张算刷屏 */
   threshold: number

@@ -120,7 +120,7 @@ cd plugins/karin-plugin-hira && pnpm install
 - `runtime.yaml`：临时目录（默认 `@karinjs/temp/<插件名>`，协议端可读）、自动清理、保留时长、ffmpeg 路径、下载超时，以及单个视频、单个音频、预览封面和临时目录容量上限。
 - `light.yaml`：轻量命令使用的外部 API（默认源已换成 suyanw / imgapi 等可用接口）。
 - `translate.yaml`：翻译接口（默认腾讯 transmart 匿名接口；`deeplxApi` 支持逗号分隔多镜像）。
-- `antispam.yaml`：防刷屏提醒的开关、生效群/真发群、判定口径（单条张数、连发合并间隔、长文字数、时间窗）、冷却、是否跳过管理和其他 Bot、静默记录和文案。
+- `antispam.yaml`：防刷屏提醒的开关、生效群/真发群、参与统计的 Bot 账号白名单（`selfIds`，同群多 Bot 时只让一个号统计）、判定口径（单条张数、连发合并间隔、长文字数、时间窗）、冷却、是否跳过管理和其他 Bot、静默记录和文案。
 - `ai.yaml`：OpenAI 兼容接口、模型、网页总结开关、自动总结域名与正文长度上限。
 
 Karin WebUI 会打开 Hira 自带配置页 `/hira/karin-config`。配置页使用和 KKK 最新面板一致的 React + HeroUI + Tailwind 组件栈：顶部 Tabs、卡片分组、浮动重新读取/保存按钮，并复用 Karin Web 登录态。B站和抖音下载上限按分钟填写；配置文件中仍保存为秒。`0` 表示不限制。B站画质默认 `112`（1080P+），编码默认 `auto`（优先 AV1），如果群里客户端对 HEVC/AV1 兼容不好，可以改成 `avc`。点歌列表默认每页 20 首。

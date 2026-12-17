@@ -4,7 +4,7 @@ import path from 'node:path'
 import { getAllBotID, hooks, logger, segment, type GroupMessage } from 'node-karin'
 import { karinPathBase } from 'node-karin/root'
 
-import { AntispamTracker, countImageElements, countTextLength, messageSignature, type AntispamVerdict } from '@/antispam/service'
+import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, isSelfAllowed, messageSignature, type AntispamVerdict } from '@/antispam/service'
 import { Config } from '@/config'
 import { Root } from '@/root'
 import { groupIdOf, isAdminOrMaster, isGroupMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
@@ -56,6 +56,8 @@ export const handleAntispam = async (e: GroupMessage) => {
   const antispam = Config.antispam
   if (!antispam.enabled || !isHiraAppEnabled()) return
   if (!isGroupMessage(e)) return
+  // 同一个群挂了多个 Bot 时只让白名单里的账号统计，避免双份计数
+  if (!isSelfAllowed(e.selfId, antispam.selfIds)) return
 
   const groupId = groupIdOf(e)
   if (!groupId) return
@@ -73,6 +75,9 @@ export const handleAntispam = async (e: GroupMessage) => {
   // 别的 Bot 发图默认不提醒（自测时可以临时关掉）
   if (antispam.ignoreBots && getAllBotID().includes(senderId)) return
   if (antispam.ignoreAdmins && isAdminOrMaster(e)) return
+
+  // 合并转发（含 Milky 适配器摊平成的多 image 段）不算刷屏
+  if (hasForwardElements(e.elements)) return
 
   const images = countImageElements(e.elements)
   const textLength = countTextLength(e.elements)

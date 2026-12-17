@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AntispamTracker, countImageElements, countTextLength, messageSignature, type AntispamRule } from '@/antispam/service'
+import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, isSelfAllowed, messageSignature, parseSelfIds, type AntispamRule } from '@/antispam/service'
 
 const baseRule: AntispamRule = {
   mode: 'single',
@@ -210,5 +210,32 @@ describe('AntispamTracker 回收', () => {
     expect(tracker.size).toBe(1)
     tracker.reset()
     expect(tracker.size).toBe(0)
+  })
+})
+
+
+describe('Bot 账号白名单', () => {
+  it('留空 = 所有接入 Bot 都统计', () => {
+    expect(parseSelfIds('')).toEqual([])
+    expect(isSelfAllowed('3407107867', '')).toBe(true)
+    expect(isSelfAllowed('3133320859', '')).toBe(true)
+    expect(isSelfAllowed(undefined, '   ')).toBe(true)
+  })
+
+  it('名单非空时只认名单里的 selfId（两个号同群时避免双份计数）', () => {
+    expect(isSelfAllowed('3407107867', '3407107867')).toBe(true)
+    expect(isSelfAllowed('3133320859', '3407107867')).toBe(false)
+    expect(isSelfAllowed('3133320859', '3407107867, 3133320859')).toBe(true)
+    expect(isSelfAllowed(undefined, '3407107867')).toBe(false)
+  })
+})
+
+describe('合并转发跳过', () => {
+  it('forward / multiMessage / node 段一律跳过，普通图文不跳', () => {
+    expect(hasForwardElements([{ type: 'forward' }])).toBe(true)
+    expect(hasForwardElements([{ type: 'text' }, { type: 'multiMessage' }])).toBe(true)
+    expect(hasForwardElements([{ type: 'node' }])).toBe(true)
+    expect(hasForwardElements([{ type: 'text' }])).toBe(false)
+    expect(hasForwardElements(undefined)).toBe(false)
   })
 })
