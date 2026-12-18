@@ -124,6 +124,7 @@ export const readAllConfig = (): HiraConfig => ({
   resolver: readConfig('resolver'),
   runtime: readConfig('runtime'),
   light: readConfig('light'),
+  meme: readConfig('meme'),
   translate: readConfig('translate'),
   antispam: readConfig('antispam'),
   ai: readConfig('ai')
@@ -192,6 +193,9 @@ export const Config: HiraConfig = {
   },
   get light() {
     return readConfig('light')
+  },
+  get meme() {
+    return readConfig('meme')
   },
   get translate() {
     return readConfig('translate')

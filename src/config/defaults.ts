@@ -158,6 +158,272 @@ export const defaultConfig: HiraConfig = {
     medicineApi: 'https://server.dayi.org.cn/api/search?keyword={keyword}&pageNo=1&pageSize=10',
     softwareApi: ''
   },
+  meme: {
+    enabled: true,
+    defaultCount: 10,
+    maxCount: 10,
+    cooldownSeconds: 5,
+    cacheTtlHours: 12,
+    githubCdnBase: 'https://cdn.jsdmirror.com/gh',
+    categories: [
+      {
+        id: 'cat_meme',
+        name: '猫猫',
+        aliases: ['猫猫', '猫meme', '猫猫表情包'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'zhaoolee/ChineseBQB',
+            branch: 'master',
+            paths: ['010Cat_是喵星人啦🐱BQB'],
+            url: ''
+          },
+          {
+            type: 'github',
+            repo: 'shiywhh/astrbot_plugin_sticker',
+            branch: 'main',
+            paths: ['meme'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'daimao',
+        name: '呆猫',
+        aliases: ['呆猫', '艾露猫', '呆喵'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'lijunlin66/taffy_meme',
+            branch: 'main',
+            paths: ['呆猫'],
+            url: ''
+          },
+          {
+            type: 'github',
+            repo: 'shiywhh/astrbot_plugin_sticker',
+            branch: 'main',
+            paths: ['ailucat'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'doro',
+        name: 'Doro',
+        aliases: ['doro'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: '1143520/doro',
+            branch: 'main',
+            paths: ['loop'],
+            url: ''
+          },
+          {
+            type: 'github',
+            repo: 'shiywhh/astrbot_plugin_sticker',
+            branch: 'main',
+            paths: ['doro'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'nailong',
+        name: '奶龙',
+        aliases: ['奶龙'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'GeorgeNaNN/nailong-memes',
+            branch: 'main',
+            paths: ['gif', 'images'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'capoo',
+        name: '咖波',
+        aliases: ['咖波', 'capoo', '猫猫虫'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'shiywhh/astrbot_plugin_sticker',
+            branch: 'main',
+            paths: ['capoo'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'chiikawa',
+        name: 'Chiikawa',
+        aliases: ['chiikawa', '吉伊卡哇', '吉伊', '乌萨奇'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'shiywhh/astrbot_plugin_sticker',
+            branch: 'main',
+            paths: ['chiikawa'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'dragon',
+        name: '龙图',
+        aliases: ['龙图'],
+        enabled: true,
+        sources: [
+          {
+            type: 'json',
+            repo: '',
+            branch: '',
+            paths: [],
+            url: 'https://oiapi.net/api/FunBoxEmoji?0=dragon'
+          }
+        ]
+      },
+      {
+        id: 'maodie',
+        name: '耄耋',
+        aliases: ['耄耋', '猫爹', '圆头猫', '哈气猫'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['maodie'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'dagou',
+        name: '大狗叫',
+        aliases: ['大狗叫', '大狗', '叮咚鸡'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['dagou'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'seal',
+        name: '海豹',
+        aliases: ['海豹', '胖海豹', '竖琴海豹'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['seal'],
+            url: ''
+          }
+        ]
+      }
+    ],
+    searchSources: [
+      {
+        name: 'Hira 自建图库',
+        type: 'github_tree',
+        repo: 'HiraHiraHiraHira/hira-memes',
+        branch: 'main',
+        url: ''
+      },
+      {
+        name: 'ChineseBQB',
+        type: 'github_tree',
+        repo: 'zhaoolee/ChineseBQB',
+        branch: 'master',
+        url: ''
+      },
+      {
+        name: 'Augenstern-O/Stickers',
+        type: 'owo',
+        repo: '',
+        branch: '',
+        url: 'https://cdn.jsdmirror.com/gh/Augenstern-O/Stickers@main/OwO.json'
+      }
+    ],
+    sites: [
+      {
+        name: 'Hira 自建表情包图库',
+        description: '耄耋、大狗叫、海豹等自收集表情包（可直接往对应目录上传）',
+        url: 'https://github.com/HiraHiraHiraHira/hira-memes',
+        repoUrl: 'https://github.com/HiraHiraHiraHira/hira-memes'
+      },
+      {
+        name: 'ChineseBQB 在线搜图斗图站',
+        description: '5800+ 中文表情包与分类在线检索（猫/狗/鹦鹉/滑稽/热门梗图）',
+        url: 'https://zhaoolee.com/ChineseBQB/v2fy/',
+        repoUrl: 'https://github.com/zhaoolee/ChineseBQB'
+      },
+      {
+        name: 'Capoo Vault 咖波在线搜索站',
+        description: '10000+ 咖波 GIF 贴纸语义检索与合集预览',
+        url: 'https://cst-cat.github.io/capoo-gallery/',
+        repoUrl: 'https://github.com/CST-Cat/capoo-vault'
+      },
+      {
+        name: 'thun888 表情包站',
+        description: '社交平台与 Telegram 表情包（含咖波、猫猫、酷安等）',
+        url: 'https://emoticons-gh.assets.hzchu.top',
+        repoUrl: 'https://github.com/thun888/emoticons'
+      },
+      {
+        name: 'Augenstern-O 社交平台表情包',
+        description: 'QQ、B站、抖音、小红书、酷安等表情包与 OwO 索引',
+        url: 'https://github.com/Augenstern-O/Stickers',
+        repoUrl: 'https://github.com/Augenstern-O/Stickers'
+      },
+      {
+        name: '哈基米德',
+        description: '耄耋、呆猫等哈基米社区表情包分享站',
+        url: 'https://hajimi.de',
+        repoUrl: ''
+      },
+      {
+        name: '怪猎呆猫 / 塔菲 / 牢大 GitHub 图库',
+        description: '165 张怪猎呆猫 GIF 及塔菲、牢大合集',
+        url: 'https://github.com/lijunlin66/taffy_meme',
+        repoUrl: 'https://github.com/lijunlin66/taffy_meme'
+      },
+      {
+        name: 'Doro GitHub 图库',
+        description: 'Doro 静态与动态表情包集合',
+        url: 'https://github.com/1143520/doro',
+        repoUrl: 'https://github.com/1143520/doro'
+      },
+      {
+        name: '奶龙 GitHub 图库',
+        description: '奶龙 GIF 与静态图合集',
+        url: 'https://github.com/GeorgeNaNN/nailong-memes',
+        repoUrl: 'https://github.com/GeorgeNaNN/nailong-memes'
+      },
+      {
+        name: 'AstrBot Sticker 多角色图库',
+        description: '含艾露猫、猫meme、咖波、柴郡、Chiikawa、Doro',
+        url: 'https://github.com/shiywhh/astrbot_plugin_sticker',
+        repoUrl: 'https://github.com/shiywhh/astrbot_plugin_sticker'
+      }
+    ]
+  },
   translate: {
     enabled: true,
     deeplxApi: '',

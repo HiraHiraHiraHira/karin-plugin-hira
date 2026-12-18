@@ -1,4 +1,4 @@
-import * as node_karin5 from "node-karin";
+import * as node_karin6 from "node-karin";
 
 //#region src/music/commandParser.d.ts
 
@@ -10,8 +10,8 @@ declare const musicCookieReg: RegExp;
 /** 裸数字消息在无点歌会话时应放行给其他插件，避免误吞群聊里的普通数字。 */
 //#endregion
 //#region src/apps/music.d.ts
-declare const musicCookie: node_karin5.Command<keyof node_karin5.MessageEventMap>;
-declare const music: node_karin5.Command<keyof node_karin5.MessageEventMap>;
+declare const musicCookie: node_karin6.Command<keyof node_karin6.MessageEventMap>;
+declare const music: node_karin6.Command<keyof node_karin6.MessageEventMap>;
 //# sourceMappingURL=music.d.ts.map
 
 //#endregion

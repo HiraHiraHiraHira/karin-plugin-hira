@@ -37,6 +37,7 @@ export const switchModules: SwitchModule[] = [
   { id: 'light', label: '轻量功能', aliases: ['轻量', '轻量功能'] },
   { id: 'light:fun', label: '娱乐（全部）', aliases: ['娱乐'], parent: 'light' },
   { id: 'light:cat', label: '猫图', aliases: ['猫图', 'cat'], parent: 'light:fun' },
+  { id: 'light:meme', label: '表情包', aliases: ['表情包', '随机表情包', '搜表情', 'meme'], parent: 'light:fun' },
   { id: 'light:buyer', label: '买家秀', aliases: ['买家秀'], parent: 'light:fun' },
   { id: 'light:tired', label: '累了', aliases: ['累了'], parent: 'light:fun' },
   { id: 'light:query', label: '查询（医药/软件）', aliases: ['查询', '医药', '医药查询', '推荐软件'], parent: 'light' },

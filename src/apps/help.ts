@@ -49,7 +49,9 @@ export const helpMenu = [
   {
     title: '轻量与 AI',
     items: [
-      { title: '#cat / #买家秀 / #累了', description: '轻量娱乐命令，多图以合并聊天记录展示。', icon: '玩' },
+      { title: '#cat / #买家秀 / #累了', description: '轻量娱乐命令（#cat 为真实猫图），多图以合并聊天记录展示。', icon: '玩' },
+      { title: '#随机猫猫 / #随机呆猫 / #随机doro 等 [张数]', description: '随机表情包（含猫猫/呆猫/Doro/奶龙/咖波/Chiikawa/龙图），默认 10 张。', icon: '图' },
+      { title: '#搜表情 <关键词> [张数] / #表情包图源', description: '按中文关键词检索表情包，或查看在线图包源网站直达链接。', icon: '搜' },
       { title: '#医药查询 [关键词]', description: '常用查询命令；不带关键词返回最新条目。', icon: '?' },
       { title: '#推荐软件 [关键词]', description: '不带关键词返回全部推荐和下载地址。', icon: '软' },
       { title: '翻中/翻英/翻日 <文本>', description: '文本翻译，目标语言后可以不加空格（翻中hello）。', icon: '译' },
@@ -62,7 +64,7 @@ export const helpMenu = [
       { title: '#Hira更新 / #hi更新', description: '检查插件更新，更新成功后自动重启 Karin。', icon: '更' },
       { title: '#开关', description: '查看本群各功能开关状态（群管以上可用）。', icon: '开' },
       { title: '#点歌关闭 / #解析关闭 / #B站关闭', description: '按模块关闭本群功能；私聊加群号可远程：#群123456 点歌关闭。', icon: '关' },
-      { title: '#猫图关闭 / #买家秀关闭 / #累了关闭', description: '轻量娱乐命令逐条开关；#娱乐关闭 一次关掉这三条，#查询关闭 管医药与推荐软件。', icon: '轻' },
+      { title: '#猫图关闭 / #表情包关闭 / #买家秀关闭 / #累了关闭', description: '轻量娱乐命令逐条开关；#娱乐关闭 一次关掉这些娱乐命令，#查询关闭 管医药与推荐软件。', icon: '轻' },
       { title: '#全部关闭 / #全部开启', description: '一次改本群全部功能开关。', icon: '全' },
       { title: '刷屏提醒', description: '一条消息 4 张图或 1000 字长文时，引用并 @ 提醒合并转发；#防刷屏关闭 可关。', icon: '屏' },
       { title: '#点歌卡片状态', description: '查看卡片通道顺序、熔断状态和最近发送记录。', icon: '卡' },

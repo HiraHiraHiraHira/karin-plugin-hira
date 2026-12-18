@@ -211,12 +211,70 @@ export type AiConfig = {
   autoSummaryDomains: string[]
 }
 
+export type MemeSourceType = 'github' | 'json' | 'direct'
+
+export type MemeSourceConfig = {
+  type: MemeSourceType
+  /** github: "owner/repo"; json/direct: "" */
+  repo: string
+  /** github: 分支名或 commit SHA; json/direct: "" */
+  branch: string
+  /** github: 目录前缀列表（留空表示整个仓库）; json/direct: [] */
+  paths: string[]
+  /** json/direct: 完整 HTTP(S) 接口地址; github: "" */
+  url: string
+}
+
+export type MemeCategoryConfig = {
+  id: string
+  name: string
+  aliases: string[]
+  enabled: boolean
+  sources: MemeSourceConfig[]
+}
+
+export type MemeSearchSourceConfig = {
+  name: string
+  type: 'github_tree' | 'owo'
+  repo: string
+  branch: string
+  url: string
+}
+
+export type MemeSiteConfig = {
+  name: string
+  description: string
+  url: string
+  repoUrl: string
+}
+
+export type MemeConfig = {
+  enabled: boolean
+  /** 默认发送张数 */
+  defaultCount: number
+  /** 单次命令最大发送张数 */
+  maxCount: number
+  /** 每群每分类冷却秒数（0 表示关闭） */
+  cooldownSeconds: number
+  /** 远程清单缓存时长（小时） */
+  cacheTtlHours: number
+  /** GitHub 图片 CDN 前缀（不含尾部斜杠） */
+  githubCdnBase: string
+  /** 随机表情包分类 */
+  categories: MemeCategoryConfig[]
+  /** 关键词检索图源 */
+  searchSources: MemeSearchSourceConfig[]
+  /** #表情包图源 展示的网站与仓库列表 */
+  sites: MemeSiteConfig[]
+}
+
 export type HiraConfig = {
   app: AppConfig
   music: MusicConfig
   resolver: ResolverConfig
   runtime: RuntimeConfig
   light: LightConfig
+  meme: MemeConfig
   translate: TranslateConfig
   antispam: AntispamConfig
   ai: AiConfig

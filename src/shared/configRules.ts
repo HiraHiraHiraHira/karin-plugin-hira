@@ -44,6 +44,10 @@ export const configNumberRules: readonly ConfigNumberRule[] = [
   { path: 'runtime.maxAudioFileSizeBytes', min: 1 * MiB, max: 1024 * MiB, webMessage: '必须在 1 到 1024 MiB 之间' },
   { path: 'runtime.maxPreviewCoverBytes', min: 64 * 1024, max: 50 * MiB, webMessage: '必须在 64 KiB 到 50 MiB 之间' },
   { path: 'runtime.maxTempBytes', min: 100 * MiB, max: 20480 * MiB, webMessage: '必须在 100 到 20480 MiB 之间' },
+  { path: 'meme.defaultCount', min: 1, max: 20 },
+  { path: 'meme.maxCount', min: 1, max: 20 },
+  { path: 'meme.cooldownSeconds', min: 0, max: 3600 },
+  { path: 'meme.cacheTtlHours', min: 1, max: 168 },
   { path: 'translate.timeoutSeconds', min: 1, max: 120 },
   { path: 'antispam.threshold', min: 1, max: 50 },
   { path: 'antispam.burstSeconds', min: 0, max: 60 },
@@ -77,6 +81,7 @@ export const configUrlRules: readonly ConfigUrlRule[] = [
   { path: 'light.tiredApis', allowEmpty: true },
   { path: 'light.medicineApi' },
   { path: 'light.softwareApi', allowEmpty: true },
+  { path: 'meme.githubCdnBase' },
   { path: 'translate.deeplxApi', allowEmpty: true, commaSeparated: true },
   { path: 'translate.tencentApi' },
   { path: 'ai.apiBaseUrl' }
