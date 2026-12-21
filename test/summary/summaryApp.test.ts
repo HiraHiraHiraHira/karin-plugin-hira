@@ -27,7 +27,7 @@ vi.mock('@/summary/service', async (importOriginal) => {
   return { ...actual, summarizeUrl: summaryServiceMock.summarizeUrl }
 })
 
-import { summaryAutoHandler, summaryHandler } from '@/apps/summary'
+import { summary, summaryAuto, summaryAutoHandler, summaryHandler } from '@/apps/summary'
 
 const createEvent = (msg: string) => {
   const reply = vi.fn(async (_payload?: unknown, _options?: unknown) => ({}))
@@ -96,6 +96,11 @@ describe('summary command', () => {
 
     const sent = reply.mock.calls.map(call => String(call[0])).join('\n')
     expect(sent).toContain('总结正文')
+  })
+
+  it('keeps explicit #总结一下 restricted to admin while auto-summary relies on domain allowlist & rate limit', () => {
+    expect((summary as unknown as { permission?: string }).permission).toBe('admin')
+    expect((summaryAuto as unknown as { permission?: string }).permission).toBe('all')
   })
 })
 

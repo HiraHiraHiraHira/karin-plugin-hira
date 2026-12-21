@@ -2,7 +2,7 @@ import type { HiraConfig } from '@/types/config'
 
 export const SENSITIVE_CONFIG_MASK = '********'
 
-const sensitivePaths = [
+export const sensitivePaths = [
   'music.cookies.netease',
   'music.cookies.qq',
   'music.cookies.kuwo',

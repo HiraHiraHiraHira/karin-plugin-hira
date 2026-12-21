@@ -8,7 +8,7 @@ import axios from 'axios'
 
 import { Config } from '@/config'
 import { replaceFileAtomicSync } from '@/runtime/atomicWrite'
-import { DEFAULT_USER_AGENT, toAxiosProxy } from '@/services/http'
+import { DEFAULT_USER_AGENT, redactUrlCredentials, toAxiosProxy } from '@/services/http'
 
 export type DownloadOptions = {
   url: string
@@ -119,6 +119,10 @@ export const downloadFile = async (options: DownloadOptions) => {
     return options.output
   } catch (error) {
     fs.rmSync(temporaryOutput, { force: true })
+    if (error instanceof Error) {
+      const sanitized = redactUrlCredentials(error.message)
+      if (sanitized !== error.message) throw new Error(sanitized, { cause: error })
+    }
     throw error
   } finally {
     clearTimeout(timeout)

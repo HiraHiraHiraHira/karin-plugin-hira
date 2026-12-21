@@ -28,7 +28,7 @@ import { downloadFile } from '@/runtime/downloader'
 import { ensureTempDir, getTempRoot } from '@/runtime/temp'
 import { replyMusicList, replyMusicPlayable, replyPlainText, replyText, replyVoiceFileOrAudio } from '@/services/message'
 import { canSendResolverForward, resolveEventForwardIdentity } from '@/services/resolverForward'
-import { resolveResolverRedirectUrl } from '@/services/resolverHttp'
+import { resolveRedirectUrl } from '@/services/http'
 import { validatePublicUrl } from '@/summary/urlSafety'
 
 /** 撤回一条列表消息,失败静默(过期/无权限/已被撤都属正常). */
@@ -74,7 +74,7 @@ export const stopDefaultSessionSweeper = () => clearInterval(defaultSweeperTimer
 const expandBilibiliLink = async (url: string) => {
   if (extractBvFromText(url)) return url
   try {
-    return await resolveResolverRedirectUrl(url)
+    return await resolveRedirectUrl(url)
   } catch {
     return url
   }

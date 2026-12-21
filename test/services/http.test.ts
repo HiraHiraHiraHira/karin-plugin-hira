@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchJson, fetchResponse, readResponseBytes, resolveRedirectUrl, toAxiosProxy } from '@/services/http'
+import { fetchJson, fetchResponse, readResponseBytes, redactUrlCredentials, resolveRedirectUrl, toAxiosProxy } from '@/services/http'
 
 // insecure 分支走 axios 的独立通道，用 mock 拦截即可保证测试不触网。
 const { axiosRequest } = vi.hoisted(() => ({ axiosRequest: vi.fn() }))
@@ -107,13 +107,22 @@ describe('fetchResponse', () => {
     await expect(fetchResponse('https://example.test/api')).rejects.toThrow('网络请求失败：fetch failed')
   })
 
-  it('wraps proxy (axios) network failures in a Chinese message', async () => {
+  it('wraps proxy (axios) network failures in a Chinese message and redacts proxy credentials', async () => {
     // 代理通道的网络错误同样会重试，mock 必须持续失败，直到重试耗尽后抛出包装后的中文错误
-    vi.mocked(axios.request).mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:7890'))
+    vi.mocked(axios.request).mockRejectedValue(new Error('connect ECONNREFUSED http://alice:s3cr3t@127.0.0.1:7890'))
 
-    await expect(
-      fetchResponse('https://example.test/api', { proxy: 'http://127.0.0.1:7890', retryDelayMs: 0 })
-    ).rejects.toThrow('网络请求失败：connect ECONNREFUSED 127.0.0.1:7890')
+    const promise = fetchResponse('https://example.test/api', { proxy: 'http://alice:s3cr3t@127.0.0.1:7890', retryDelayMs: 0 })
+    await expect(promise).rejects.toThrow('网络请求失败：connect ECONNREFUSED http://***@127.0.0.1:7890')
+    await expect(promise).rejects.not.toThrow('s3cr3t')
+  })
+
+  it('redactUrlCredentials strips embedded user:pass while preserving non-credential URLs and paths', () => {
+    expect(redactUrlCredentials('proxy http://user:p:a%40ss@10.0.0.1:7890 failed')).toBe('proxy http://***@10.0.0.1:7890 failed')
+    expect(redactUrlCredentials('https://bob:secret@proxy.example.test/a')).toBe('https://***@proxy.example.test/a')
+    // Non-credential URLs (including /@handle paths and mailto) must stay untouched
+    expect(redactUrlCredentials('https://example.com:8080/users/@alice')).toBe('https://example.com:8080/users/@alice')
+    expect(redactUrlCredentials('mailto:alice@example.com')).toBe('mailto:alice@example.com')
+    expect(redactUrlCredentials('connect ECONNREFUSED 127.0.0.1:7890')).toBe('connect ECONNREFUSED 127.0.0.1:7890')
   })
 
   it('keeps caller cancellations from the proxy path as-is', async () => {

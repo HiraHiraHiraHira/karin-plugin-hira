@@ -41,8 +41,14 @@ const buildHeaders = (options: FetchJsonOptions) => ({
   ...options.headers
 })
 
-// 取原始错误的可读文案，包中文网络错误时把英文细节附在后面便于排查
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** 脱敏 URL 中内嵌的账号密码（http(s)://user:pass@host -> http(s)://***@host），避免代理凭据泄露到日志或群消息。 */
+export const redactUrlCredentials = (text: string) => text.replace(
+  /\b(https?:\/\/)([^/\s:@]+):([^/\s@]*)@/gi,
+  '$1***@'
+)
+
+// 取原始错误的可读文案，包中文网络错误时把英文细节附在后面便于排查（先脱敏 URL 凭据）
+const errorMessage = (error: unknown) => redactUrlCredentials(error instanceof Error ? error.message : String(error))
 
 // 调用方主动取消/中止类错误：原样抛出，不包成中文网络错误
 const isAbortLike = (error: unknown) => {

@@ -3,8 +3,10 @@ import path from 'node:path'
 
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import YAML from 'yaml'
 
 import { defaultConfig } from '@/config/defaults'
+import { sensitivePaths } from '@/config/sensitive'
 import { validateHiraConfig } from '@/config/validation'
 import { matchResolver, PLATFORM_DOMAINS } from '@/resolvers/matcher'
 import type { ResolverPlatform } from '@/resolvers/types'
@@ -18,6 +20,12 @@ import { moduleById, switchModules } from '@/switches/modules'
 import type { HiraConfig } from '@/types/config'
 
 import { validateConfig as validateWebConfig } from '../../web/src/components/common/config-panel/validation'
+import {
+  collectRuntimeImports,
+  findDefaultConfigYamlDrift,
+  findDefaultSensitiveSecretLeaks,
+  findResolverProxyBoundaryViolations
+} from './helpers'
 
 const repoRoot = path.resolve(__dirname, '../..')
 const srcRoot = path.join(repoRoot, 'src')
@@ -69,50 +77,32 @@ const resolveLocalImport = (fromFile: string, specifier: string): string | undef
   return candidates.find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile())
 }
 
-const collectRuntimeImports = (sourceFile: ts.SourceFile): string[] => {
-  const specifiers: string[] = []
-  for (const statement of sourceFile.statements) {
-    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
-      const clause = statement.importClause
-      if (clause?.isTypeOnly) continue
-      // `import { type Foo } from '...'` — skip if every named specifier is type-only.
-      if (
-        clause
-        && !clause.name
-        && clause.namedBindings
-        && ts.isNamedImports(clause.namedBindings)
-        && clause.namedBindings.elements.length > 0
-        && clause.namedBindings.elements.every(el => el.isTypeOnly)
-      ) {
-        continue
-      }
-      specifiers.push(statement.moduleSpecifier.text)
-    } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
-      if (statement.isTypeOnly) continue
-      if (
-        statement.exportClause
-        && ts.isNamedExports(statement.exportClause)
-        && statement.exportClause.elements.length > 0
-        && statement.exportClause.elements.every(el => el.isTypeOnly)
-      ) {
-        continue
-      }
-      specifiers.push(statement.moduleSpecifier.text)
-    }
-  }
-  return specifiers
-}
-
 describe('architecture & verification guardrails', () => {
   describe('config single source of truth & backend/web parity', () => {
-    it('keeps default_config/*.yaml file set aligned with defaultConfig keys', () => {
+    it('keeps default_config/*.yaml file set and values deeply aligned with defaultConfig', () => {
       const yamlDir = path.join(repoRoot, 'config', 'default_config')
-      const yamlNames = fs.readdirSync(yamlDir)
-        .filter(name => name.endsWith('.yaml'))
-        .map(name => name.replace(/\.yaml$/, ''))
-        .sort()
-      const configNames = Object.keys(defaultConfig).sort()
-      expect(yamlNames).toEqual(configNames)
+      const yamlFiles = fs.readdirSync(yamlDir).filter(name => name.endsWith('.yaml'))
+      const yamlByModule: Record<string, unknown> = {}
+      for (const file of yamlFiles) {
+        yamlByModule[file.replace(/\.yaml$/, '')] = YAML.parse(fs.readFileSync(path.join(yamlDir, file), 'utf8'))
+      }
+      expect(findDefaultConfigYamlDrift(yamlByModule, defaultConfig as unknown as Record<string, unknown>)).toEqual([])
+    })
+
+    it('keeps defaultConfig and default_config/*.yaml free of non-exempt sensitive secrets', () => {
+      const yamlDir = path.join(repoRoot, 'config', 'default_config')
+      const yamlRawByModule: Record<string, string> = {}
+      for (const file of fs.readdirSync(yamlDir).filter(name => name.endsWith('.yaml'))) {
+        yamlRawByModule[file.replace(/\.yaml$/, '')] = fs.readFileSync(path.join(yamlDir, file), 'utf8')
+      }
+      // 唯一刻意内置的是 B站 Android 客户端公开 appKey/appSecret（见 src/shared/constants.ts）。
+      const exemptions = new Set(['music.bilibili.appKey', 'music.bilibili.appSecret'])
+      expect(findDefaultSensitiveSecretLeaks(
+        defaultConfig as unknown as Record<string, unknown>,
+        yamlRawByModule,
+        sensitivePaths,
+        exemptions
+      )).toEqual([])
     })
 
     it('ensures every shared config validation rule targets a real defaultConfig path', () => {
@@ -271,6 +261,19 @@ describe('architecture & verification guardrails', () => {
       expect(violations).toEqual([])
     })
 
+    it('prevents non-resolver modules (music, light, summary, translate, meme, update) from using resolver proxy', () => {
+      const allowExact = new Set([
+        'src/services/resolverHttp.ts',
+        'src/services/previewCover.ts',
+        'src/services/videoMessage.ts'
+      ])
+      const entries = srcFiles.map(file => ({
+        relPath: toRepoRel(file),
+        content: fs.readFileSync(file, 'utf8')
+      }))
+      expect(findResolverProxyBoundaryViolations(entries, allowExact)).toEqual([])
+    })
+
     it('keeps browser-shared config modules free of Node and node-karin imports', () => {
       const browserShared = [
         path.join(srcRoot, 'shared', 'configRules.ts'),
@@ -358,6 +361,89 @@ describe('architecture & verification guardrails', () => {
       }
 
       expect(findings).toEqual([])
+    })
+  })
+
+  describe('guardrail self-tests (positive & negative edge cases)', () => {
+    it('findResolverProxyBoundaryViolations accepts allowlisted/type-only/comment usages and rejects leaks', () => {
+      const allowExact = new Set([
+        'src/services/resolverHttp.ts',
+        'src/services/previewCover.ts',
+        'src/services/videoMessage.ts'
+      ])
+
+      const validEntries = [
+        { relPath: 'src/resolvers/bilibili.ts', content: "import { fetchResolverJson } from '@/services/resolverHttp'\nexport const x = fetchResolverJson" },
+        { relPath: 'src/services/videoMessage.ts', content: 'export const p = (cfg: any) => cfg.resolver.proxy' },
+        { relPath: 'src/music/types.ts', content: "import type { fetchResolverJson } from '@/services/resolverHttp'\nexport type F = typeof fetchResolverJson" },
+        { relPath: 'src/config/sensitive.ts', content: "export const paths = ['resolver.proxy'] // Config.resolver.proxy comment" }
+      ]
+      expect(findResolverProxyBoundaryViolations(validEntries, allowExact)).toEqual([])
+
+      const invalidEntries = [
+        { relPath: 'src/music/controller.ts', content: "import { resolveResolverRedirectUrl } from '@/services/resolverHttp'\nexport const go = resolveResolverRedirectUrl" },
+        { relPath: 'src/light/service.ts', content: 'export const read = (Config: any) => Config.resolver.proxy' },
+        { relPath: 'src/summary/service.ts', content: "export { fetchResolverText } from '../services/resolverHttp'" }
+      ]
+      const violations = findResolverProxyBoundaryViolations(invalidEntries, allowExact)
+      expect(violations).toHaveLength(3)
+      expect(violations[0]).toContain('src/music/controller.ts')
+      expect(violations[1]).toContain('src/light/service.ts')
+      expect(violations[2]).toContain('src/summary/service.ts')
+    })
+
+    it('findDefaultConfigYamlDrift accepts reordered keys and rejects drifted values or missing/extra modules', () => {
+      expect(findDefaultConfigYamlDrift(
+        { app: { b: 2, a: 1 } },
+        { app: { a: 1, b: 2 } }
+      )).toEqual([])
+
+      const diffs = findDefaultConfigYamlDrift(
+        { app: { a: 2 }, extra: {} },
+        { app: { a: 1 }, missing: { x: true } }
+      )
+      expect(diffs).toEqual([
+        'app.a: yaml=2 !== ts=1',
+        'missing default_config/missing.yaml',
+        'unexpected default_config/extra.yaml'
+      ])
+    })
+
+    it('findDefaultSensitiveSecretLeaks honors valid exemptions/placeholders and rejects real secrets', () => {
+      const exemptions = new Set(['music.bilibili.appKey', 'music.bilibili.appSecret'])
+      const clean = {
+        ai: { apiKey: '' },
+        music: { card: { ark: { key: '' } }, bilibili: { appKey: 'public-key', appSecret: 'public-secret' } }
+      }
+      const cleanYaml = {
+        resolver: '# Example: http://user:password@host:port or http://user:password@example.com:7890\nproxy: ""\n'
+      }
+      expect(findDefaultSensitiveSecretLeaks(
+        clean,
+        cleanYaml,
+        ['ai.apiKey', 'music.card.ark.key', 'music.bilibili.appKey', 'music.bilibili.appSecret'],
+        exemptions
+      )).toEqual([])
+
+      const dirty = {
+        ai: { apiKey: 'sk-live-secret' },
+        music: { card: { ark: { key: 'real-ark-key' } }, bilibili: { appKey: 'public-key', appSecret: 'public-secret' } }
+      }
+      const dirtyYaml = {
+        resolver: 'proxy: "http://alice:s3cr3t@10.0.0.9:7890"\ncookies:\n  bilibili: "SESSDATA=abcdef0123456789abcdef"\n'
+      }
+      const findings = findDefaultSensitiveSecretLeaks(
+        dirty,
+        dirtyYaml,
+        ['ai.apiKey', 'music.card.ark.key', 'music.bilibili.appKey', 'music.bilibili.appSecret'],
+        exemptions
+      )
+      expect(findings).toEqual(expect.arrayContaining([
+        'defaultConfig.ai.apiKey: non-empty sensitive default',
+        'defaultConfig.music.card.ark.key: non-empty sensitive default',
+        'config/default_config/resolver.yaml: matched Bilibili SESSDATA cookie',
+        'config/default_config/resolver.yaml: matched Embedded URL credentials'
+      ]))
     })
   })
 })

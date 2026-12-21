@@ -5,7 +5,7 @@ import { Config } from '@/config'
 import { formatArtists } from '@/music/providers/helpers'
 import type { MusicItem, MusicPlayable } from '@/music/types'
 import type { MusicCardConfig } from '@/types/config'
-import { fetchJson } from '@/services/http'
+import { fetchJson, redactUrlCredentials } from '@/services/http'
 import { oidbSupportedSource, sendOidbMusicCard } from '@/services/musicOidb'
 
 type ReplyPayload = Parameters<Message['reply']>[0]
@@ -37,7 +37,17 @@ const now = () => Date.now()
  */
 const cardConfig = (): MusicCardConfig => Config.music.card
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
-const trimCause = (cause: string) => cause.replace(/\s+/g, ' ').trim().slice(0, causeLimit)
+const sanitizeCause = (cause: string, secretKey?: string) => {
+  let cleaned = redactUrlCredentials(cause)
+  const trimmedKey = secretKey?.trim()
+  if (trimmedKey) {
+    cleaned = cleaned.split(trimmedKey).join('***')
+    const encoded = encodeURIComponent(trimmedKey)
+    if (encoded !== trimmedKey) cleaned = cleaned.split(encoded).join('***')
+  }
+  return cleaned.replace(/([?&]key=)[^&\s]+/gi, '$1***')
+}
+const trimCause = (cause: string, secretKey?: string) => sanitizeCause(cause, secretKey).replace(/\s+/g, ' ').trim().slice(0, causeLimit)
 const isCardChannel = (value: unknown): value is MusicCardChannel => cardChannels.includes(String(value) as MusicCardChannel)
 
 /** 配置里的通道顺序，非法或为空时回落成只走 music */
@@ -91,7 +101,7 @@ const recordSuccess = (channel: MusicCardChannel, ms: number, title: string) => 
 }
 
 const recordFailure = (channel: MusicCardChannel, cause: string, ms: number, title: string, card: MusicCardConfig) => {
-  const trimmed = trimCause(cause)
+  const trimmed = trimCause(cause, card.ark.key)
   stats[channel].fail += 1
   pushRecent({ at: now(), channel, ok: false, ms, title, cause: trimmed })
   logger.warn(`[Hira-卡片] 通道=${channel} 结果=fail 耗时=${ms}ms 曲目=${title} cause=${trimmed}`)
@@ -220,7 +230,7 @@ const requestArkCard = async (playable: MusicPlayable, card: MusicCardConfig) =>
     } catch (error) {
       lastError = error
       if (attempt < attempts) {
-        logger.warn(`[Hira-卡片] 通道=ark 第 ${attempt} 次请求失败，重试：${trimCause(errorMessage(error))}`)
+        logger.warn(`[Hira-卡片] 通道=ark 第 ${attempt} 次请求失败，重试：${trimCause(errorMessage(error), ark.key)}`)
       }
     }
   }
@@ -304,7 +314,7 @@ export const sendMusicCard = async (e: Message, playable: MusicPlayable) => {
       return
     } catch (error) {
       const cause = errorMessage(error)
-      failures.push(`${channel}: ${trimCause(cause)}`)
+      failures.push(`${channel}: ${trimCause(cause, card.ark.key)}`)
       recordFailure(channel, cause, now() - start, title, card)
     }
   }
@@ -312,6 +322,16 @@ export const sendMusicCard = async (e: Message, playable: MusicPlayable) => {
   // 全通道失败也必须给用户一个回应，否则这条命令等于石沉大海
   logger.warn(`[Hira-卡片] 全部通道失败 曲目=${title} 详情=${failures.join(' | ') || '无可用通道'}`)
   await e.reply(musicText(playable) as ReplyPayload)
+}
+
+export const resetMusicCardState = () => {
+  breakers.clear()
+  for (const channel of cardChannels) {
+    stats[channel].ok = 0
+    stats[channel].fail = 0
+    stats[channel].skip = 0
+  }
+  recent.length = 0
 }
 
 export const cardStatusSnapshot = () => {
