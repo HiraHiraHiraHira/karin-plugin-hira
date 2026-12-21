@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { ConfigType } from '../../../types/config'
 
 export type ConfigPath = Array<string | number>
 export type ConfigRecord = Record<string | number, unknown>
@@ -25,15 +26,7 @@ export type TextFieldOptions = {
 
 export type DeviceLayout = 'desktop' | 'mobile'
 
-export type ConfigFileKey =
-  | 'app'
-  | 'music'
-  | 'resolver'
-  | 'runtime'
-  | 'light'
-  | 'translate'
-  | 'antispam'
-  | 'ai'
+export type ConfigFileKey = keyof ConfigType
 
 export interface ConfigFieldRenderers {
   renderSwitch: (

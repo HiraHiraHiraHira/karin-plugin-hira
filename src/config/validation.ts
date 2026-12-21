@@ -7,6 +7,7 @@ import {
   isConfigRecord,
   validateCardChannelsReason,
   validateHttpUrlReason,
+  validateMemeConfigIssues,
   validatePlatformCardTypesEntry,
   type ConfigNumberRule,
   type ConfigUrlRule
@@ -103,6 +104,7 @@ export const validateHiraConfig = (config: HiraConfig): string[] => {
     ...configEnumRules.map(rule => validateEnum(getConfigPathValue(config, rule.path), rule.path, rule.values)),
     validateCardChannels(getConfigPathValue(config, 'music.card.channels')),
     validatePlatformCardTypes(getConfigPathValue(config, 'music.card.platform.types')),
-    ...configUrlRules.flatMap(rule => validateUrlPath(config, rule))
+    ...configUrlRules.flatMap(rule => validateUrlPath(config, rule)),
+    ...validateMemeConfigIssues(getConfigPathValue(config, 'meme')).map(issue => `${issue.path} ${issue.reason}`)
   ].filter((message): message is string => Boolean(message))
 }

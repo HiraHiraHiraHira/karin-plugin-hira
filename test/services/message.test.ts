@@ -5,7 +5,6 @@ import { segment } from 'node-karin'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defaultConfig } from '@/config/defaults'
-import { Config } from '@/config'
 import type { ResolvedPost } from '@/resolvers/types'
 import { clearCardRenderCache } from '@/services/cardRender'
 import { bustImageUrls, nativeMusicCard, replyImage, replyMusicList, replyPlainText, replyResolvedPost, replyText, withCacheBuster } from '@/services/message'
@@ -38,18 +37,18 @@ vi.mock('node:fs', async importOriginal => {
 })
 
 vi.mock('@/runtime/downloader', async () => {
-  const fs = await import('node:fs')
+  const nodeFs = await import('node:fs')
   runtimeMocks.downloadFile.mockImplementation(async (options: { output: string }) => {
-    fs.writeFileSync(options.output, Buffer.alloc(2048))
+    nodeFs.writeFileSync(options.output, Buffer.alloc(2048))
     return options.output
   })
   return { downloadFile: runtimeMocks.downloadFile }
 })
 
 vi.mock('@/runtime/ffmpeg', async () => {
-  const fs = await import('node:fs')
+  const nodeFs = await import('node:fs')
   runtimeMocks.runFfmpeg.mockImplementation(async (options: { output: string }) => {
-    fs.writeFileSync(options.output, Buffer.alloc(2048))
+    nodeFs.writeFileSync(options.output, Buffer.alloc(2048))
     return options.output
   })
   return { runFfmpeg: runtimeMocks.runFfmpeg }

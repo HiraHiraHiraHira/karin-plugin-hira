@@ -12,7 +12,7 @@ export type SwitchModule = {
   /** 状态列表、开关回执里显示的名字 */
   label: string
   /** 聊天里可用的命令词（不含开关动词） */
-  aliases: string[]
+  aliases: readonly string[]
   /** 上位模块：上位被关时自己也算关闭，用于「解析全关」和单平台细关并存 */
   parent?: string
 }
@@ -23,7 +23,7 @@ export type SwitchModule = {
  * 解析拆成「平台级」而不是一个整体：群里往往只想关抖音，不想关 B站。
  * `resolve` 作为上位模块保留，`#解析关闭` 一次关掉下面全部平台。
  */
-export const switchModules: SwitchModule[] = [
+export const switchModules = [
   { id: 'music', label: '点歌', aliases: ['点歌', '音乐', '点歌功能'] },
   { id: 'resolve', label: '解析（全部平台）', aliases: ['解析', '链接解析', '解析功能'] },
   { id: 'resolve:bilibili', label: 'B站解析', aliases: ['B站', 'b站', '哔哩哔哩', '哔哩', 'bilibili'], parent: 'resolve' },
@@ -44,14 +44,16 @@ export const switchModules: SwitchModule[] = [
   { id: 'translate', label: '翻译', aliases: ['翻译', 'translate'] },
   { id: 'antispam', label: '防刷屏提醒', aliases: ['防刷屏', '刷屏提醒', '防刷图'] },
   { id: 'summary', label: 'AI 总结', aliases: ['总结', 'AI总结', 'ai总结', '网页总结'] }
-]
+] as const satisfies readonly SwitchModule[]
+
+export type SwitchModuleId = (typeof switchModules)[number]['id']
 
 /** 命令里可用的「关」动词，长的在前，保证 `打开` 不会被 `开` 抢先切掉。 */
 export const offVerbs = ['关闭', '禁用', '停用', '关掉', '关']
 export const onVerbs = ['开启', '启用', '打开', '开']
 
 /** 模块 id → 定义 */
-export const moduleById = new Map(switchModules.map(module => [module.id, module]))
+export const moduleById = new Map<string, SwitchModule>(switchModules.map(module => [module.id, module]))
 
 /** 命令词（小写）→ 模块 id；同一命令词只允许指向一个模块 */
 export const moduleByAlias = new Map<string, string>()
@@ -61,12 +63,12 @@ for (const module of switchModules) {
 
 /** 顶层根模块（无上位模块），`#全部关闭` 禁用这些即可覆盖全部子模块 */
 export const rootModuleIds = switchModules
-  .filter(module => !module.parent)
+  .filter(module => !('parent' in module))
   .map(module => module.id)
 
 /** 全部可关闭的叶子模块（不含上位模块） */
 export const leafModuleIds = switchModules
-  .filter(module => !switchModules.some(child => child.parent === module.id))
+  .filter(module => !switchModules.some(child => 'parent' in child && child.parent === module.id))
   .map(module => module.id)
 
 /** 递归收集某个模块的所有子孙模块 id（不含自身） */
@@ -78,7 +80,7 @@ export const collectDescendantIds = (moduleId: string): string[] => {
   while (queue.length > 0) {
     const parentId = queue.shift()!
     for (const candidate of switchModules) {
-      if (candidate.parent === parentId && !seen.has(candidate.id)) {
+      if ('parent' in candidate && candidate.parent === parentId && !seen.has(candidate.id)) {
         seen.add(candidate.id)
         result.push(candidate.id)
         queue.push(candidate.id)

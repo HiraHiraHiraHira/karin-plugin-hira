@@ -5,16 +5,22 @@ export const booleanText = {
   disabled: '已关闭'
 }
 
-export const configFiles: Array<{ key: ConfigFileKey; label: string }> = [
-  { key: 'app', label: '基础' },
-  { key: 'music', label: '点歌' },
-  { key: 'resolver', label: '多平台解析' },
-  { key: 'runtime', label: '运行时' },
-  { key: 'light', label: '轻量' },
-  { key: 'translate', label: '翻译' },
-  { key: 'antispam', label: '防刷屏' },
-  { key: 'ai', label: 'AI' }
-]
+/** 编译期穷举约束：HiraConfig 新增顶层模块时必须同步补齐标签与页面 */
+export const configFileLabels: Record<ConfigFileKey, string> = {
+  app: '基础',
+  music: '点歌',
+  resolver: '多平台解析',
+  runtime: '运行时',
+  light: '轻量',
+  meme: '表情包',
+  translate: '翻译',
+  antispam: '防刷屏',
+  ai: 'AI'
+}
+
+export const configFiles: Array<{ key: ConfigFileKey; label: string }> = (
+  Object.entries(configFileLabels) as Array<[ConfigFileKey, string]>
+).map(([key, label]) => ({ key, label }))
 
 export const musicSourceOptions: SelectOption[] = [
   { label: '网易云', value: 'netease' },

@@ -181,7 +181,7 @@ export const snapshotGroupSwitches = (selfId: string, groupId: string): SwitchSn
   const direct = new Set(getGroupProfile(selfId, groupId).disabled)
   return switchModules.map((module) => {
     let mutedBy: string | undefined
-    let current = module.parent
+    let current: string | undefined = 'parent' in module ? module.parent : undefined
     const seen = new Set<string>()
     while (current && !seen.has(current)) {
       if (direct.has(current)) {

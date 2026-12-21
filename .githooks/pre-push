@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[hira pre-push] running pnpm verify:quick..."
+pnpm verify:quick

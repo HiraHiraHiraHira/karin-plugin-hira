@@ -5,6 +5,7 @@ import { defaultConfig } from '@/config/defaults'
 import { maskSensitiveConfig, restoreMaskedSecrets, SENSITIVE_CONFIG_MASK } from '@/config/sensitive'
 import { validateHiraConfig } from '@/config/validation'
 import { parseLightCommand } from '@/light/commandParser'
+import { parseMemeCommand } from '@/meme/commandParser'
 import { parseMusicCommand } from '@/music/commandParser'
 import { normalizeAcfunVideo } from '@/resolvers/acfun'
 import { normalizeBilibiliVideoInfo } from '@/resolvers/bilibili'
@@ -108,6 +109,7 @@ describe('property-based & fuzz verification', () => {
           expect(() => parseSwitchCommand(input)).not.toThrow()
           expect(() => parseTranslateCommand(input)).not.toThrow()
           expect(() => parseLightCommand(input)).not.toThrow()
+          expect(() => parseMemeCommand(input, defaultConfig.meme.categories)).not.toThrow()
           expect(() => normalizeSharedUrl(input)).not.toThrow()
 
           const extracted = extractFirstUrl(input)

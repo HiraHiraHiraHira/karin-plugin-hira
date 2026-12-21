@@ -13,10 +13,11 @@ import {
 import { replyImage, replyPlainText } from '@/services/message'
 import { sendForwardOrFallback } from '@/services/resolverForward'
 import { errorMessage, guardHiraHandler, isGroupModuleEnabled } from '@/shared/appRuntime'
+import type { SwitchModuleId } from '@/switches/modules'
 
 const CAT_COUNT = 10
 
-const lightCommandModules: Record<string, string> = {
+const lightCommandModules: Record<string, SwitchModuleId> = {
   cat: 'light:cat',
   buyerShow: 'light:buyer',
   tired: 'light:tired',

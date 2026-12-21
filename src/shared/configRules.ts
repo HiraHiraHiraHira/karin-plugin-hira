@@ -5,8 +5,27 @@
  * 新增或调整配置范围、枚举、URL 约束时只改这一处，避免前后端校验漂移。
  */
 
+import type { HiraConfig } from '../types/config'
+
+type LeafPathFor<T, Target, Prefix extends string = ''> = {
+  [K in Extract<keyof T, string>]:
+    T[K] extends Target
+      ? `${Prefix}${K}`
+      : T[K] extends readonly unknown[]
+        ? never
+        : T[K] extends object
+          ? LeafPathFor<T[K], Target, `${Prefix}${K}.`>
+          : never
+}[Extract<keyof T, string>]
+
+/** 编译期约束：只允许指向 HiraConfig 中真实的叶子字段，拼错路径直接在 tsc 阶段拦截 */
+export type HiraConfigNumberPath = LeafPathFor<HiraConfig, number>
+export type HiraConfigStringPath = LeafPathFor<HiraConfig, string>
+export type HiraConfigEnumPath = LeafPathFor<HiraConfig, string | number>
+export type HiraConfigUrlPath = LeafPathFor<HiraConfig, string | string[]>
+
 export type ConfigNumberRule = {
-  path: string
+  path: HiraConfigNumberPath
   min: number
   max: number
   /** WebUI 表单展示的人类可读单位提示（如分钟/MiB），缺省回退到通用范围提示 */
@@ -14,18 +33,24 @@ export type ConfigNumberRule = {
 }
 
 export type ConfigEnumRule = {
-  path: string
+  path: HiraConfigEnumPath
   values: readonly string[]
 }
 
 export type ConfigUrlRule = {
-  path: string
+  path: HiraConfigUrlPath
   allowEmpty?: boolean
   allowCredentials?: boolean
   commaSeparated?: boolean
 }
 
+export type ConfigPathIssue = {
+  path: string
+  reason: string
+}
+
 const MiB = 1024 * 1024
+const githubRepoPattern = /^[^/\s]+\/[^/\s]+$/
 
 export const configNumberRules: readonly ConfigNumberRule[] = [
   { path: 'app.updateNotify.intervalHours', min: 1, max: 168 },
@@ -68,6 +93,8 @@ export const configEnumRules: readonly ConfigEnumRule[] = [
 
 export const cardChannels = ['platform', 'oidb', 'ark', 'music'] as const
 export const platformCardTypes = ['qq', '163', 'kugou', 'kuwo', 'migu'] as const
+export const memeSourceTypes = ['github', 'json', 'direct'] as const
+export const memeSearchSourceTypes = ['github_tree', 'owo'] as const
 
 export const configUrlRules: readonly ConfigUrlRule[] = [
   { path: 'music.api.neteaseBaseUrl' },
@@ -136,4 +163,181 @@ export const validatePlatformCardTypesEntry = (value: unknown): { key?: string, 
   return invalid
     ? { key: invalid[0], reason: `只支持 ${platformCardTypes.join('、')} 或留空` }
     : undefined
+}
+
+export const validateMemeCountRangeReason = (defaultCount: unknown, maxCount: unknown): string | undefined => {
+  const def = Number(defaultCount)
+  const max = Number(maxCount)
+  if (!Number.isFinite(def) || !Number.isFinite(max)) return undefined
+  return def > max ? `不能大于最大发送张数（${max}）` : undefined
+}
+
+const isValidGithubRepo = (value: unknown) => typeof value === 'string' && githubRepoPattern.test(value.trim())
+
+export const validateMemeCategoriesIssues = (value: unknown): ConfigPathIssue[] => {
+  if (!Array.isArray(value)) return [{ path: 'meme.categories', reason: '必须是数组' }]
+
+  const issues: ConfigPathIssue[] = []
+  const seenIds = new Map<string, number>()
+  const seenTriggers = new Map<string, { index: number, id: string }>()
+
+  value.forEach((category, index) => {
+    const base = `meme.categories[${index}]`
+    if (!isConfigRecord(category)) {
+      issues.push({ path: base, reason: '必须是对象' })
+      return
+    }
+
+    const rawId = typeof category.id === 'string' ? category.id.trim() : ''
+    const rawName = typeof category.name === 'string' ? category.name.trim() : ''
+    if (!rawId) {
+      issues.push({ path: `${base}.id`, reason: '不能为空' })
+    } else {
+      const idKey = rawId.toLowerCase()
+      const firstIndex = seenIds.get(idKey)
+      if (firstIndex !== undefined) {
+        issues.push({ path: `${base}.id`, reason: `分类 id「${rawId}」与第 ${firstIndex + 1} 项重复` })
+      } else {
+        seenIds.set(idKey, index)
+      }
+    }
+
+    if (!rawName) {
+      issues.push({ path: `${base}.name`, reason: '不能为空' })
+    }
+
+    const aliases = Array.isArray(category.aliases) ? category.aliases : undefined
+    if (!aliases) {
+      issues.push({ path: `${base}.aliases`, reason: '必须是数组' })
+    } else {
+      aliases.forEach((alias, aliasIndex) => {
+        if (typeof alias !== 'string' || !alias.trim()) {
+          issues.push({ path: `${base}.aliases[${aliasIndex}]`, reason: '不能为空' })
+        }
+      })
+    }
+
+    // 同一分类内部 id/name/aliases 允许重叠（如 doro / Doro / ['doro']），跨分类不得冲突
+    const triggerTokens = new Map<string, string>()
+    for (const candidate of [rawId, rawName, ...(aliases ?? [])]) {
+      if (typeof candidate !== 'string') continue
+      const trimmed = candidate.trim()
+      if (!trimmed) continue
+      const key = trimmed.toLowerCase()
+      if (!triggerTokens.has(key)) triggerTokens.set(key, trimmed)
+    }
+
+    for (const [key, display] of triggerTokens) {
+      const owner = seenTriggers.get(key)
+      if (owner && owner.index !== index) {
+        issues.push({
+          path: `${base}.aliases`,
+          reason: `触发词「${display}」与分类「${owner.id || `#${owner.index + 1}`}」冲突`
+        })
+      } else if (!owner) {
+        seenTriggers.set(key, { index, id: rawId })
+      }
+    }
+
+    if (!Array.isArray(category.sources)) {
+      issues.push({ path: `${base}.sources`, reason: '必须是数组' })
+      return
+    }
+
+    category.sources.forEach((source, sourceIndex) => {
+      const sourceBase = `${base}.sources[${sourceIndex}]`
+      if (!isConfigRecord(source)) {
+        issues.push({ path: sourceBase, reason: '必须是对象' })
+        return
+      }
+      const sourceType = String(source.type ?? '')
+      if (!(memeSourceTypes as readonly string[]).includes(sourceType)) {
+        issues.push({ path: `${sourceBase}.type`, reason: `必须是 ${memeSourceTypes.join('、')} 之一` })
+        return
+      }
+      if (sourceType === 'github') {
+        if (!isValidGithubRepo(source.repo)) {
+          issues.push({ path: `${sourceBase}.repo`, reason: '必须是 owner/repo 格式' })
+        }
+        if (typeof source.branch !== 'string' || !source.branch.trim()) {
+          issues.push({ path: `${sourceBase}.branch`, reason: '不能为空' })
+        }
+        return
+      }
+      const urlReason = validateHttpUrlReason(source.url, { allowEmpty: false })
+      if (urlReason) issues.push({ path: `${sourceBase}.url`, reason: urlReason })
+    })
+  })
+
+  return issues
+}
+
+export const validateMemeSearchSourcesIssues = (value: unknown): ConfigPathIssue[] => {
+  if (!Array.isArray(value)) return [{ path: 'meme.searchSources', reason: '必须是数组' }]
+
+  const issues: ConfigPathIssue[] = []
+  value.forEach((source, index) => {
+    const base = `meme.searchSources[${index}]`
+    if (!isConfigRecord(source)) {
+      issues.push({ path: base, reason: '必须是对象' })
+      return
+    }
+    if (typeof source.name !== 'string' || !source.name.trim()) {
+      issues.push({ path: `${base}.name`, reason: '不能为空' })
+    }
+    const sourceType = String(source.type ?? '')
+    if (!(memeSearchSourceTypes as readonly string[]).includes(sourceType)) {
+      issues.push({ path: `${base}.type`, reason: `必须是 ${memeSearchSourceTypes.join('、')} 之一` })
+      return
+    }
+    if (sourceType === 'github_tree') {
+      if (!isValidGithubRepo(source.repo)) {
+        issues.push({ path: `${base}.repo`, reason: '必须是 owner/repo 格式' })
+      }
+      if (typeof source.branch !== 'string' || !source.branch.trim()) {
+        issues.push({ path: `${base}.branch`, reason: '不能为空' })
+      }
+      return
+    }
+    const urlReason = validateHttpUrlReason(source.url, { allowEmpty: false })
+    if (urlReason) issues.push({ path: `${base}.url`, reason: urlReason })
+  })
+
+  return issues
+}
+
+export const validateMemeSitesIssues = (value: unknown): ConfigPathIssue[] => {
+  if (!Array.isArray(value)) return [{ path: 'meme.sites', reason: '必须是数组' }]
+
+  const issues: ConfigPathIssue[] = []
+  value.forEach((site, index) => {
+    const base = `meme.sites[${index}]`
+    if (!isConfigRecord(site)) {
+      issues.push({ path: base, reason: '必须是对象' })
+      return
+    }
+    if (typeof site.name !== 'string' || !site.name.trim()) {
+      issues.push({ path: `${base}.name`, reason: '不能为空' })
+    }
+    const urlReason = validateHttpUrlReason(site.url, { allowEmpty: false })
+    if (urlReason) issues.push({ path: `${base}.url`, reason: urlReason })
+    const repoReason = validateHttpUrlReason(site.repoUrl, { allowEmpty: true })
+    if (repoReason) issues.push({ path: `${base}.repoUrl`, reason: repoReason })
+  })
+
+  return issues
+}
+
+export const validateMemeConfigIssues = (meme: unknown): ConfigPathIssue[] => {
+  if (!isConfigRecord(meme)) return []
+
+  const issues: ConfigPathIssue[] = []
+  const countRangeReason = validateMemeCountRangeReason(meme.defaultCount, meme.maxCount)
+  if (countRangeReason) issues.push({ path: 'meme.defaultCount', reason: countRangeReason })
+
+  if (meme.categories !== undefined) issues.push(...validateMemeCategoriesIssues(meme.categories))
+  if (meme.searchSources !== undefined) issues.push(...validateMemeSearchSourcesIssues(meme.searchSources))
+  if (meme.sites !== undefined) issues.push(...validateMemeSitesIssues(meme.sites))
+
+  return issues
 }

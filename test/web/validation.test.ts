@@ -58,4 +58,20 @@ describe('custom WebUI validation', () => {
       }
     })).toEqual({})
   })
+
+  it('rejects invalid meme count range and invalid meme source/site entries', () => {
+    const mutated = structuredClone(defaultConfig)
+    mutated.meme.defaultCount = 15
+    mutated.meme.maxCount = 10
+    mutated.meme.githubCdnBase = 'ftp://cdn.example'
+    mutated.meme.categories[1].id = mutated.meme.categories[0].id
+    mutated.meme.sites[0].url = 'not-a-url'
+
+    expect(validateConfig(mutated)).toMatchObject({
+      'meme.defaultCount': '不能大于最大发送张数（10）',
+      'meme.githubCdnBase': '只允许 http 或 https 地址',
+      'meme.categories[1].id': expect.stringContaining('重复'),
+      'meme.sites[0].url': '必须是有效的 http(s) 地址'
+    })
+  })
 })

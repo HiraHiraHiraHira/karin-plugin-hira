@@ -18,6 +18,7 @@ const AntispamConfigPage = ({ renderers }: ConfigPageProps) => {
           {renderSwitch(['antispam', 'dryRun'], '只记录不提醒（实验）', '命中只写 data/antispam-events.jsonl，不发消息，用来观察误伤率。')}
           {renderTextField(['antispam', 'groupIds'], '生效群号', '可选，多个群号用逗号或空格分隔；留空表示所有群都生效。', { placeholder: '例如 123456789, 987654321' })}
           {renderTextField(['antispam', 'liveGroupIds'], '先真发提醒的群', '可选，分成上线用：只有这些群会真的 @ 提醒，其它群只记录。留空表示按下面的静默开关统一处理。', { placeholder: '例如 123456789' })}
+          {renderTextField(['antispam', 'selfIds'], '统计白名单 Bot（selfId）', '可选，同群挂多个 Bot 时仅让名单里的账号统计，避免重复计数；留空表示所有接入 Bot 都统计。', { placeholder: '例如 10001, 10002' })}
         </>
       ))}
       {renderSubSection('判定口径', (

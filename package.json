@@ -27,10 +27,12 @@
     "build": "pnpm build:web && tsdown",
     "build:web": "vite build --config web/vite.config.ts",
     "dev": "node --import tsx src/index.ts",
-    "lint": "oxlint --deny-warnings src web/src",
+    "hooks:install": "git config core.hooksPath .githooks",
+    "lint": "oxlint --deny-warnings src web/src test tsdown.config.ts vitest.config.ts web/vite.config.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
-    "verify:ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm pack --dry-run"
+    "verify:ci": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm pack --dry-run",
+    "verify:quick": "pnpm lint && pnpm typecheck && vitest run test/guardrails/architecture.test.ts test/packageEntrypoints.test.ts test/config/validation.test.ts test/web/validation.test.ts test/web/customPage.test.ts"
   },
   "dependencies": {
     "axios": "^1.17.0",

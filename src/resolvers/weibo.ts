@@ -220,7 +220,7 @@ export const normalizeWeiboStatus = (url: string, status: Record<string, any>, c
     text ? { type: 'text', text } : undefined,
     statusTitle && statusTitle !== text ? { type: 'text', text: statusTitle } : undefined,
     retweetedLine ? { type: 'text', text: retweetedLine } : undefined,
-    ...pics.map(url => ({ type: 'image' as const, url }))
+    ...pics.map(imageUrl => ({ type: 'image' as const, url: imageUrl }))
   ].filter(Boolean) as RichContentBlock[]
   const extras: ResolvedPost['extras'] = {
     contentBlocks,

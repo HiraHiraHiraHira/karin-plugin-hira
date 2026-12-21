@@ -1,6 +1,7 @@
 import type { Message } from 'node-karin'
 
 import { Config } from '@/config'
+import type { SwitchModuleId } from '@/switches/modules'
 import { isModuleEnabled } from '@/switches/store'
 
 export const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -41,7 +42,7 @@ export const isAdminOrMaster = (e: Message) => {
  * 群级功能开关：私聊/频道没有群号，直接按开启处理；
  * 群聊按 `data/group-switches.json` 里该群的记录判断（含上位模块连带关闭）。
  */
-export const isGroupModuleEnabled = (e: Message, moduleId: string) => {
+export const isGroupModuleEnabled = (e: Message, moduleId: SwitchModuleId) => {
   if (!isGroupMessage(e)) return true
   const groupId = groupIdOf(e)
   if (!groupId) return true
@@ -52,7 +53,7 @@ export type HiraGuardOptions = {
   /** 功能级配置开关（如 `() => Config.translate.enabled`） */
   enabled?: () => boolean
   /** 群级功能开关模块 id（如 `'translate'` / `'summary'`）；细粒度子模块可在 handler 内自行再判 */
-  module?: string
+  module?: SwitchModuleId
   /** 权限门禁：`'admin'`（群管/群主/主人）或 `'master'`（仅主人） */
   permission?: 'admin' | 'master'
   /** 权限不足时的自定义处理（如回复提示并返回 true）；未提供则静默放行 `next?.()` */

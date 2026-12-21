@@ -51,9 +51,7 @@ const ListTextArea = ({ name, values, disabled, placeholder, hasError, onChangeV
   const [draft, setDraft] = useState(() => values.join('\n'))
 
   useEffect(() => {
-    if (!arraysEqual(parseListLines(draft), values)) {
-      setDraft(values.join('\n'))
-    }
+    setDraft((current) => (arraysEqual(parseListLines(current), values) ? current : values.join('\n')))
   }, [values])
 
   return (

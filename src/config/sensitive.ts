@@ -1,3 +1,4 @@
+import type { HiraConfigStringPath } from '@/shared/configRules'
 import type { HiraConfig } from '@/types/config'
 
 export const SENSITIVE_CONFIG_MASK = '********'
@@ -19,7 +20,7 @@ export const sensitivePaths = [
   'resolver.cookies.bilibili',
   'translate.deeplxApi',
   'ai.apiKey'
-] as const
+] as const satisfies readonly HiraConfigStringPath[]
 
 type MutableRecord = Record<string, unknown>
 

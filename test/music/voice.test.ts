@@ -9,7 +9,7 @@ import { buildVoiceTempPaths, isAmrAudioUrl, pcqqVoiceWarning, resolveVoiceFile,
 const runtimeMocks = vi.hoisted(() => ({
   downloadFile: vi.fn(async (options: { output: string }) => options.output),
   runFfmpeg: vi.fn(async (options: { input: string, output: string, format: string }) => options.output),
-  encodeSilkFile: vi.fn(async (input: string, output: string) => output)
+  encodeSilkFile: vi.fn(async (_input: string, output: string) => output)
 }))
 
 vi.mock('@/runtime/downloader', () => ({ downloadFile: runtimeMocks.downloadFile }))
@@ -31,7 +31,7 @@ const resetRuntimeMocks = () => {
   vi.clearAllMocks()
   runtimeMocks.downloadFile.mockImplementation(async (options: { output: string }) => options.output)
   runtimeMocks.runFfmpeg.mockImplementation(async (options: { input: string, output: string, format: string }) => options.output)
-  runtimeMocks.encodeSilkFile.mockImplementation(async (input: string, output: string) => output)
+  runtimeMocks.encodeSilkFile.mockImplementation(async (_input: string, output: string) => output)
 }
 
 describe('buildVoiceTempPaths', () => {

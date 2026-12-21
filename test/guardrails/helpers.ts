@@ -248,3 +248,177 @@ export const findPackageEntrypointViolations = (repoRoot: string, pkg: PackageMa
 
   return violations
 }
+
+const resolveVirtualImport = (
+  fromRelPath: string,
+  specifier: string,
+  sourcesByPath: ReadonlyMap<string, ts.SourceFile>
+): string | undefined => {
+  let candidateBase: string
+  if (specifier.startsWith('@/')) {
+    candidateBase = `src/${specifier.slice(2)}`
+  } else if (specifier.startsWith('.')) {
+    candidateBase = path.posix.normalize(path.posix.join(path.posix.dirname(fromRelPath), specifier))
+  } else {
+    return undefined
+  }
+
+  for (const candidate of [`${candidateBase}.ts`, `${candidateBase}/index.ts`, candidateBase]) {
+    if (sourcesByPath.has(candidate)) return candidate
+  }
+  return undefined
+}
+
+const collectNamedImports = (sf: ts.SourceFile): Map<string, { specifier: string, importedName: string }> => {
+  const result = new Map<string, { specifier: string, importedName: string }>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    const clause = stmt.importClause
+    if (!clause || clause.isTypeOnly || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue
+    for (const element of clause.namedBindings.elements) {
+      if (element.isTypeOnly) continue
+      result.set(element.name.text, {
+        specifier: stmt.moduleSpecifier.text,
+        importedName: element.propertyName?.text ?? element.name.text
+      })
+    }
+  }
+  return result
+}
+
+const findTopLevelDeclNode = (sf: ts.SourceFile, name: string): ts.Node | undefined => {
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === name) return stmt
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.name.text === name && decl.initializer) {
+          return decl.initializer
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+const resolveRegisteredHandlerArg = (call: ts.CallExpression): ts.Expression | undefined => {
+  const expr = call.expression
+  if (!ts.isPropertyAccessExpression(expr)) return undefined
+  if (ts.isIdentifier(expr.expression) && expr.expression.text === 'karin') {
+    if (expr.name.text === 'command') return call.arguments[1]
+    if (expr.name.text === 'task') return call.arguments[2]
+    return undefined
+  }
+  if (
+    ts.isPropertyAccessExpression(expr.expression)
+    && ts.isIdentifier(expr.expression.expression)
+    && expr.expression.expression.text === 'hooks'
+    && expr.expression.name.text === 'message'
+  ) {
+    return call.arguments[0]
+  }
+  return undefined
+}
+
+const findEnclosingExportName = (node: ts.Node): string | undefined => {
+  let cursor: ts.Node | undefined = node.parent
+  while (cursor) {
+    if (ts.isVariableDeclaration(cursor) && ts.isIdentifier(cursor.name)) {
+      return cursor.name.text
+    }
+    cursor = cursor.parent
+  }
+  return undefined
+}
+
+/**
+ * 校验 `src/apps/*.ts` 注册的命令、消息钩子与定时任务均经过插件总开关守卫
+ * （`guardHiraHandler` 或调用 `isHiraAppEnabled`，支持同文件 helper 与跨文件 controller 委托）。
+ */
+export const findUnguardedAppEntryViolations = (
+  files: readonly SourceEntry[],
+  exemptEntries: ReadonlySet<string> = new Set()
+): string[] => {
+  const sourcesByPath = new Map<string, ts.SourceFile>()
+  const importsByPath = new Map<string, Map<string, { specifier: string, importedName: string }>>()
+
+  for (const { relPath, content } of files) {
+    const normalized = relPath.replace(/\\/g, '/')
+    const sf = ts.createSourceFile(normalized, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    sourcesByPath.set(normalized, sf)
+    importsByPath.set(normalized, collectNamedImports(sf))
+  }
+
+  const resolvesToAppGuard = (
+    relPath: string,
+    node: ts.Node,
+    visited: Set<string>
+  ): boolean => {
+    const sf = sourcesByPath.get(relPath)
+    if (!sf) return false
+
+    const resolveSymbol = (symbolName: string): boolean => {
+      const visitKey = `${relPath}#${symbolName}`
+      if (visited.has(visitKey)) return false
+      visited.add(visitKey)
+
+      const localNode = findTopLevelDeclNode(sf, symbolName)
+      if (localNode) return resolvesToAppGuard(relPath, localNode, visited)
+
+      const imported = importsByPath.get(relPath)?.get(symbolName)
+      if (!imported) return false
+      const targetPath = resolveVirtualImport(relPath, imported.specifier, sourcesByPath)
+      if (!targetPath) return false
+      const targetSf = sourcesByPath.get(targetPath)
+      if (!targetSf) return false
+      const targetNode = findTopLevelDeclNode(targetSf, imported.importedName)
+      if (!targetNode) return false
+      return resolvesToAppGuard(targetPath, targetNode, visited)
+    }
+
+    if (ts.isIdentifier(node)) {
+      return resolveSymbol(node.text)
+    }
+
+    let found = false
+    const visit = (current: ts.Node) => {
+      if (found) return
+      if (ts.isCallExpression(current) && ts.isIdentifier(current.expression)) {
+        const callee = current.expression.text
+        if (callee === 'guardHiraHandler' || callee === 'isHiraAppEnabled') {
+          found = true
+          return
+        }
+        if (resolveSymbol(callee)) {
+          found = true
+          return
+        }
+      }
+      ts.forEachChild(current, visit)
+    }
+    visit(node)
+    return found
+  }
+
+  const violations: string[] = []
+  for (const [relPath, sf] of sourcesByPath) {
+    if (!relPath.startsWith('src/apps/')) continue
+
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) {
+        const handlerArg = resolveRegisteredHandlerArg(node)
+        if (handlerArg) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          const exportName = findEnclosingExportName(node) ?? `line:${line}`
+          const entryKey = `${relPath}#${exportName}`
+          if (!exemptEntries.has(entryKey) && !resolvesToAppGuard(relPath, handlerArg, new Set())) {
+            violations.push(`${relPath}:${line} (${exportName}): missing isHiraAppEnabled() / guardHiraHandler() guard`)
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+
+  return violations
+}

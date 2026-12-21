@@ -5,6 +5,7 @@ import {
   getConfigPathValue,
   validateCardChannelsReason,
   validateHttpUrlReason,
+  validateMemeConfigIssues,
   validatePlatformCardTypesEntry
 } from '../../../../../src/shared/configRules'
 import type { ConfigType } from '../../../types/config'
@@ -74,6 +75,10 @@ export const validateConfig = (config: ConfigType | null): Record<string, string
 
     const error = validateHttpUrlReason(raw, urlOptions)
     if (error) errors[rule.path] = error
+  }
+
+  for (const issue of validateMemeConfigIssues(getConfigPathValue(config, 'meme'))) {
+    if (!errors[issue.path]) errors[issue.path] = issue.reason
   }
 
   return errors

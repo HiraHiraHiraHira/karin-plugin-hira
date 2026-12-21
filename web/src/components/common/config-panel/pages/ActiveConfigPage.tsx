@@ -4,6 +4,7 @@ import AiConfigPage from './AiConfigPage'
 import AntispamConfigPage from './AntispamConfigPage'
 import AppConfigPage from './AppConfigPage'
 import LightConfigPage from './LightConfigPage'
+import MemeConfigPage from './MemeConfigPage'
 import MusicConfigPage from './MusicConfigPage'
 import ResolverConfigPage from './ResolverConfigPage'
 import RuntimeConfigPage from './RuntimeConfigPage'
@@ -25,12 +26,18 @@ const ActiveConfigPage = (props: ActiveConfigPageProps) => {
       return <RuntimeConfigPage {...props} />
     case 'light':
       return <LightConfigPage {...props} />
+    case 'meme':
+      return <MemeConfigPage {...props} />
     case 'translate':
       return <TranslateConfigPage {...props} />
     case 'antispam':
       return <AntispamConfigPage {...props} />
     case 'ai':
       return <AiConfigPage {...props} />
+    default: {
+      const exhaustive: never = props.activeFile
+      return exhaustive
+    }
   }
 }
 

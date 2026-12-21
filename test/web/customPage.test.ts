@@ -3,7 +3,9 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
+import { defaultConfig } from '@/config/defaults'
 import { webConfig } from '@/web.config'
+import { configFiles } from '../../web/src/components/common/config-panel/options'
 
 describe('Hira custom config page', () => {
   const readWebSource = () => {
@@ -63,6 +65,10 @@ describe('Hira custom config page', () => {
     expect(migrationSource).toContain('exportCookieMigrationPayload')
     expect(migrationSource).toContain('importCookieMigrationPayload')
     expect(migrationSource).toContain('检查无误后点击保存写入配置')
+  })
+
+  it('exposes a tab for every top-level module in defaultConfig', () => {
+    expect(configFiles.map((item) => item.key).sort()).toEqual(Object.keys(defaultConfig).sort())
   })
 
   it('exposes every default config field in the custom page', () => {
@@ -132,8 +138,15 @@ describe('Hira custom config page', () => {
       'light.tiredApis',
       'light.medicineApi',
       'light.softwareApi',
+      'meme.enabled',
+      'meme.defaultCount',
+      'meme.maxCount',
+      'meme.cooldownSeconds',
+      'meme.cacheTtlHours',
+      'meme.githubCdnBase',
       'translate.tencentApi',
       'translate.timeoutSeconds',
+      'antispam.selfIds',
       'ai.maxInputChars'
     ]
 

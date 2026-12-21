@@ -14,9 +14,12 @@ import {
   configEnumRules,
   configNumberRules,
   configUrlRules,
-  getConfigPathValue
+  getConfigPathValue,
+  type HiraConfigNumberPath,
+  type HiraConfigStringPath,
+  type HiraConfigUrlPath
 } from '@/shared/configRules'
-import { moduleById, switchModules } from '@/switches/modules'
+import { moduleById, switchModules, type SwitchModuleId } from '@/switches/modules'
 import type { HiraConfig } from '@/types/config'
 
 import { validateConfig as validateWebConfig } from '../../web/src/components/common/config-panel/validation'
@@ -24,7 +27,8 @@ import {
   collectRuntimeImports,
   findDefaultConfigYamlDrift,
   findDefaultSensitiveSecretLeaks,
-  findResolverProxyBoundaryViolations
+  findResolverProxyBoundaryViolations,
+  findUnguardedAppEntryViolations
 } from './helpers'
 
 const repoRoot = path.resolve(__dirname, '../..')
@@ -105,6 +109,25 @@ describe('architecture & verification guardrails', () => {
       )).toEqual([])
     })
 
+    it('enforces compile-time dot-path and switch module invariants via TypeScript types', () => {
+      const validNumberPath: HiraConfigNumberPath = 'meme.defaultCount'
+      const validStringPath: HiraConfigStringPath = 'ai.apiKey'
+      const validUrlPath: HiraConfigUrlPath = 'light.catApis'
+      const validSwitchId: SwitchModuleId = 'light:meme'
+
+      // @ts-expect-error nonexistent config path must be rejected at compile time
+      const badPath: HiraConfigNumberPath = 'meme.nonexistent'
+      // @ts-expect-error string field cannot be used as a numeric rule path
+      const badNumberType: HiraConfigNumberPath = 'meme.githubCdnBase'
+      // @ts-expect-error numeric field cannot be used as a sensitive string path
+      const badSensitiveType: HiraConfigStringPath = 'meme.defaultCount'
+      // @ts-expect-error unknown switch module id must be rejected at compile time
+      const badSwitchId: SwitchModuleId = 'light:nonexistent'
+
+      expect([validNumberPath, validStringPath, validUrlPath, validSwitchId]).toHaveLength(4)
+      expect([badPath, badNumberType, badSensitiveType, badSwitchId]).toHaveLength(4)
+    })
+
     it('ensures every shared config validation rule targets a real defaultConfig path', () => {
       const allPaths = [
         ...configNumberRules.map(rule => rule.path),
@@ -155,6 +178,43 @@ describe('architecture & verification guardrails', () => {
       badPlatformType.music.card.platform.types.qq = 'invalid-platform'
       expect(validateHiraConfig(badPlatformType).length).toBeGreaterThan(0)
       expect(validateWebConfig(badPlatformType)['music.card.platform.types.qq']).toBeTruthy()
+
+      const badMemeCountRange = structuredClone(defaultConfig)
+      badMemeCountRange.meme.defaultCount = 12
+      badMemeCountRange.meme.maxCount = 8
+      expect(validateHiraConfig(badMemeCountRange).length).toBeGreaterThan(0)
+      expect(validateWebConfig(badMemeCountRange)['meme.defaultCount']).toBeTruthy()
+
+      const dupMemeId = structuredClone(defaultConfig)
+      dupMemeId.meme.categories[1].id = dupMemeId.meme.categories[0].id
+      expect(validateHiraConfig(dupMemeId).length).toBeGreaterThan(0)
+      expect(validateWebConfig(dupMemeId)['meme.categories[1].id']).toBeTruthy()
+
+      const dupMemeAlias = structuredClone(defaultConfig)
+      dupMemeAlias.meme.categories[1].aliases = [dupMemeAlias.meme.categories[0].aliases[0]]
+      expect(validateHiraConfig(dupMemeAlias).length).toBeGreaterThan(0)
+      expect(validateWebConfig(dupMemeAlias)['meme.categories[1].aliases']).toBeTruthy()
+
+      const badMemeSource = structuredClone(defaultConfig)
+      badMemeSource.meme.categories[0].sources[0] = {
+        type: 'json',
+        repo: '',
+        branch: '',
+        paths: [],
+        url: 'ftp://bad.example/meme.json'
+      }
+      expect(validateHiraConfig(badMemeSource).length).toBeGreaterThan(0)
+      expect(validateWebConfig(badMemeSource)['meme.categories[0].sources[0].url']).toBeTruthy()
+
+      const badMemeSearchSource = structuredClone(defaultConfig)
+      badMemeSearchSource.meme.searchSources[0].repo = 'not-owner-slash-repo'
+      expect(validateHiraConfig(badMemeSearchSource).length).toBeGreaterThan(0)
+      expect(validateWebConfig(badMemeSearchSource)['meme.searchSources[0].repo']).toBeTruthy()
+
+      const badMemeSite = structuredClone(defaultConfig)
+      badMemeSite.meme.sites[0].url = 'javascript:alert(1)'
+      expect(validateHiraConfig(badMemeSite).length).toBeGreaterThan(0)
+      expect(validateWebConfig(badMemeSite)['meme.sites[0].url']).toBeTruthy()
     })
   })
 
@@ -199,12 +259,37 @@ describe('architecture & verification guardrails', () => {
 
       for (const mod of switchModules) {
         const visited = new Set<string>([mod.id])
-        let parentId = mod.parent
+        let parentId: string | undefined = 'parent' in mod ? mod.parent : undefined
         while (parentId) {
           expect(moduleById.has(parentId), `unknown parent "${parentId}" on ${mod.id}`).toBe(true)
           expect(visited.has(parentId), `cycle detected in switch parent chain starting at ${mod.id}`).toBe(false)
           visited.add(parentId)
           parentId = moduleById.get(parentId)?.parent
+        }
+      }
+    })
+
+    it('guarantees defaultConfig.meme has unique category ids, zero cross-category trigger collisions, and valid count bounds', () => {
+      expect(defaultConfig.meme.defaultCount).toBeLessThanOrEqual(defaultConfig.meme.maxCount)
+      const ids = new Set<string>()
+      const triggers = new Map<string, string>()
+
+      for (const category of defaultConfig.meme.categories) {
+        const idKey = category.id.trim().toLowerCase()
+        expect(idKey).not.toBe('')
+        expect(ids.has(idKey), `duplicate meme category id: ${category.id}`).toBe(false)
+        ids.add(idKey)
+
+        const ownTriggers = new Set(
+          [category.id, category.name, ...category.aliases].map(token => token.trim().toLowerCase()).filter(Boolean)
+        )
+        for (const trigger of ownTriggers) {
+          const owner = triggers.get(trigger)
+          expect(
+            owner && owner !== category.id,
+            `duplicate meme trigger "${trigger}" between ${owner} and ${category.id}`
+          ).toBeFalsy()
+          triggers.set(trigger, category.id)
         }
       }
     })
@@ -272,6 +357,16 @@ describe('architecture & verification guardrails', () => {
         content: fs.readFileSync(file, 'utf8')
       }))
       expect(findResolverProxyBoundaryViolations(entries, allowExact)).toEqual([])
+    })
+
+    it('ensures every src/apps/*.ts command, hook, and task enforces the plugin enabled switch', () => {
+      // 定时清理临时文件由 runtime.cleanupEnabled 控制，不随对话命令总开关关闭
+      const exemptEntries = new Set(['src/apps/maintenance.ts#tempCleanup'])
+      const entries = srcFiles.map(file => ({
+        relPath: toRepoRel(file),
+        content: fs.readFileSync(file, 'utf8')
+      }))
+      expect(findUnguardedAppEntryViolations(entries, exemptEntries)).toEqual([])
     })
 
     it('keeps browser-shared config modules free of Node and node-karin imports', () => {
@@ -443,6 +538,60 @@ describe('architecture & verification guardrails', () => {
         'defaultConfig.music.card.ark.key: non-empty sensitive default',
         'config/default_config/resolver.yaml: matched Bilibili SESSDATA cookie',
         'config/default_config/resolver.yaml: matched Embedded URL credentials'
+      ]))
+    })
+
+    it('findUnguardedAppEntryViolations accepts guarded/delegated/exempt entries and rejects unguarded registrations', () => {
+      const exempt = new Set(['src/apps/maintenance.ts#tempCleanup'])
+      const validFiles = [
+        {
+          relPath: 'src/apps/guarded.ts',
+          content: [
+            "import karin, { hooks } from 'node-karin'",
+            "import { guardHiraHandler, isHiraAppEnabled } from '@/shared/appRuntime'",
+            "import { handleDelegated } from '@/demo/controller'",
+            'const localHelper = () => { if (!isHiraAppEnabled()) return }',
+            'export const cmd1 = karin.command(/^#a$/, guardHiraHandler({}, async () => true))',
+            'export const cmd2 = karin.command(/^#b$/, async (_e, next) => { if (!isHiraAppEnabled()) return next?.(); return true })',
+            'export const cmd3 = karin.command(/^#c$/, handleDelegated)',
+            'export const hook1 = hooks.message.group((_e, next) => { next(); localHelper() })'
+          ].join('\n')
+        },
+        {
+          relPath: 'src/demo/controller.ts',
+          content: "import { isHiraAppEnabled } from '@/shared/appRuntime'\nexport const handleDelegated = () => { if (!isHiraAppEnabled()) return }"
+        },
+        {
+          relPath: 'src/apps/maintenance.ts',
+          content: "import karin from 'node-karin'\nexport const tempCleanup = karin.task('clean', '0 * * * *', () => {})"
+        }
+      ]
+      expect(findUnguardedAppEntryViolations(validFiles, exempt)).toEqual([])
+
+      const invalidFiles = [
+        {
+          relPath: 'src/apps/leaky.ts',
+          content: [
+            "import karin, { hooks } from 'node-karin'",
+            "import { handleLeaky } from '@/demo/leakyController'",
+            'export const cmdInline = karin.command(/^#x$/, async () => true)',
+            'export const cmdDelegated = karin.command(/^#y$/, handleLeaky)',
+            'export const hookLeaky = hooks.message.group((_e, next) => { next() })',
+            "export const taskLeaky = karin.task('t', '0 * * * *', () => {})"
+          ].join('\n')
+        },
+        {
+          relPath: 'src/demo/leakyController.ts',
+          content: 'export const handleLeaky = async () => true'
+        }
+      ]
+      const violations = findUnguardedAppEntryViolations(invalidFiles, exempt)
+      expect(violations).toHaveLength(4)
+      expect(violations).toEqual(expect.arrayContaining([
+        expect.stringContaining('(cmdInline)'),
+        expect.stringContaining('(cmdDelegated)'),
+        expect.stringContaining('(hookLeaky)'),
+        expect.stringContaining('(taskLeaky)')
       ]))
     })
   })

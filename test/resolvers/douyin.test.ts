@@ -7,8 +7,6 @@ import {
   normalizeDouyinSsrHtml,
   resolveDouyin
 } from '@/resolvers/douyin'
-import { downloadFile } from '@/runtime/downloader'
-import { runFfmpeg } from '@/runtime/ffmpeg'
 
 const runtimeMocks = vi.hoisted(() => ({
   downloadFile: vi.fn(async (options: { output: string }) => options.output),

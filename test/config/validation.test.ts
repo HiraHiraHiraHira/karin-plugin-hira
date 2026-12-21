@@ -84,4 +84,62 @@ describe('Hira config validation', () => {
       'config.resolver.priority 不是受支持的配置项'
     ]))
   })
+
+  it('validates meme count bounds, unique ids/triggers, and source/site invariants', () => {
+    const valid = structuredClone(defaultConfig)
+    valid.meme.defaultCount = 5
+    valid.meme.maxCount = 5
+    valid.meme.categories = [
+      {
+        id: 'doro',
+        name: 'Doro',
+        aliases: ['doro', '哆啰'],
+        enabled: true,
+        sources: [
+          { type: 'github', repo: 'owner/repo', branch: 'main', paths: ['a'], url: '' },
+          { type: 'direct', repo: '', branch: '', paths: [], url: 'https://example.com/1.gif' }
+        ]
+      }
+    ]
+    expect(validateHiraConfig(valid)).toEqual([])
+
+    const invalid = structuredClone(defaultConfig)
+    invalid.meme.defaultCount = 12
+    invalid.meme.maxCount = 6
+    invalid.meme.categories = [
+      {
+        id: 'cat',
+        name: '猫猫',
+        aliases: ['猫猫'],
+        enabled: true,
+        sources: [{ type: 'github', repo: 'badrepo', branch: '', paths: [], url: '' }]
+      },
+      {
+        id: 'CAT',
+        name: '重复猫',
+        aliases: ['猫猫'],
+        enabled: true,
+        sources: [{ type: 'invalid' as never, repo: '', branch: '', paths: [], url: '' }]
+      }
+    ]
+    invalid.meme.searchSources = [
+      { name: '', type: 'owo', repo: '', branch: '', url: 'ftp://bad.example/owo.json' }
+    ]
+    invalid.meme.sites = [
+      { name: '坏站', description: '', url: 'not-a-url', repoUrl: 'ftp://bad.example/repo' }
+    ]
+
+    expect(validateHiraConfig(invalid)).toEqual(expect.arrayContaining([
+      'meme.defaultCount 不能大于最大发送张数（6）',
+      'meme.categories[0].sources[0].repo 必须是 owner/repo 格式',
+      'meme.categories[0].sources[0].branch 不能为空',
+      'meme.categories[1].id 分类 id「CAT」与第 1 项重复',
+      'meme.categories[1].aliases 触发词「猫猫」与分类「cat」冲突',
+      'meme.categories[1].sources[0].type 必须是 github、json、direct 之一',
+      'meme.searchSources[0].name 不能为空',
+      'meme.searchSources[0].url 只允许 http 或 https 地址',
+      'meme.sites[0].url 必须是有效的 http(s) 地址',
+      'meme.sites[0].repoUrl 只允许 http 或 https 地址'
+    ]))
+  })
 })
