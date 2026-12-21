@@ -1,8 +1,8 @@
-import * as node_karin13 from "node-karin";
+import * as node_karin0 from "node-karin";
 
 //#region src/apps/resolvers.d.ts
 declare const resolverReg: RegExp;
-declare const resolvers: node_karin13.Command<keyof node_karin13.MessageEventMap>;
+declare const resolvers: node_karin0.Command<keyof node_karin0.MessageEventMap>;
 //# sourceMappingURL=resolvers.d.ts.map
 
 //#endregion

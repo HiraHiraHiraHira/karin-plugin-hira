@@ -174,6 +174,13 @@ export const defaultConfig: HiraConfig = {
         sources: [
           {
             type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['cat'],
+            url: ''
+          },
+          {
+            type: 'github',
             repo: 'zhaoolee/ChineseBQB',
             branch: 'master',
             paths: ['010Cat_是喵星人啦🐱BQB'],
@@ -194,6 +201,13 @@ export const defaultConfig: HiraConfig = {
         aliases: ['呆猫', '艾露猫', '呆喵'],
         enabled: true,
         sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['daimao'],
+            url: ''
+          },
           {
             type: 'github',
             repo: 'lijunlin66/taffy_meme',
@@ -308,16 +322,16 @@ export const defaultConfig: HiraConfig = {
         ]
       },
       {
-        id: 'dagou',
-        name: '大狗叫',
-        aliases: ['大狗叫', '大狗', '叮咚鸡'],
+        id: 'dog',
+        name: '狗狗',
+        aliases: ['狗狗', '狗', '大狗叫', '大狗', '柴犬', '叮咚鸡'],
         enabled: true,
         sources: [
           {
             type: 'github',
             repo: 'HiraHiraHiraHira/hira-memes',
             branch: 'main',
-            paths: ['dagou'],
+            paths: ['dog'],
             url: ''
           }
         ]
@@ -333,6 +347,81 @@ export const defaultConfig: HiraConfig = {
             repo: 'HiraHiraHiraHira/hira-memes',
             branch: 'main',
             paths: ['seal'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'bird',
+        name: '鸟鸟',
+        aliases: ['鸟鸟', '鸟', '企鹅', '夜鹭', '鹦鹉', '小鸟'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['bird'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'animal',
+        name: '动物',
+        aliases: ['动物', '萌宠', '水獭', '泰迪熊'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['animal'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'cartoon',
+        name: '卡通',
+        aliases: ['卡通', '手绘', '黄豆', '团子'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['cartoon'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'anime',
+        name: '二次元',
+        aliases: ['二次元', '动漫'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['anime'],
+            url: ''
+          }
+        ]
+      },
+      {
+        id: 'meme',
+        name: '抽象',
+        aliases: ['抽象', '梗图', '抽象梗图', '沙雕'],
+        enabled: true,
+        sources: [
+          {
+            type: 'github',
+            repo: 'HiraHiraHiraHira/hira-memes',
+            branch: 'main',
+            paths: ['meme'],
             url: ''
           }
         ]

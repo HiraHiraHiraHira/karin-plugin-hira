@@ -50,7 +50,7 @@ export const helpMenu = [
     title: '轻量与 AI',
     items: [
       { title: '#cat / #买家秀 / #累了', description: '轻量娱乐命令（#cat 为真实猫图），多图以合并聊天记录展示。', icon: '玩' },
-      { title: '#随机猫猫 / #随机呆猫 / #随机doro 等 [张数]', description: '随机表情包（含猫猫/呆猫/Doro/奶龙/咖波/Chiikawa/龙图），默认 10 张。', icon: '图' },
+      { title: '#随机猫猫 / #随机呆猫 / #随机耄耋 等 [张数]', description: '随机表情包（含猫猫/呆猫/耄耋/海豹/狗狗/鸟鸟/动物/卡通/二次元/抽象/Doro/奶龙/咖波/Chiikawa/龙图），默认 10 张。', icon: '图' },
       { title: '#搜表情 <关键词> [张数] / #表情包图源', description: '按中文关键词检索表情包，或查看在线图包源网站直达链接。', icon: '搜' },
       { title: '#医药查询 [关键词]', description: '常用查询命令；不带关键词返回最新条目。', icon: '?' },
       { title: '#推荐软件 [关键词]', description: '不带关键词返回全部推荐和下载地址。', icon: '软' },
