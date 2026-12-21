@@ -523,6 +523,7 @@ export const defaultConfig: HiraConfig = {
     enabled: false,
     groupIds: '',
     liveGroupIds: '',
+    selfIds: '',
     mode: 'single',
     threshold: 4,
     burstSeconds: 3,

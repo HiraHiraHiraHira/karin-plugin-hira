@@ -154,6 +154,21 @@ export const countImageElements = (elements: Array<{ type?: string }> | undefine
   return total
 }
 
+/** 解析 Bot 账号白名单（selfId）；空串表示所有接入 Bot 都参与统计 */
+export const parseSelfIds = (raw: string | undefined) =>
+  String(raw ?? '').split(/[\s,，]+/).map(item => item.trim()).filter(Boolean)
+
+/** 当前投递的 Bot 是否在统计白名单里：名单为空时全部放行，名单非空时只认名单里的 selfId */
+export const isSelfAllowed = (selfId: string | undefined, raw: string | undefined) => {
+  const allow = parseSelfIds(raw)
+  if (allow.length === 0) return true
+  return Boolean(selfId) && allow.includes(String(selfId))
+}
+
+/** 合并转发 / 节点消息：NapCat 是单个 forward 段，Milky 适配器会摊平成 N 个 image 段，一律不算刷屏 */
+export const hasForwardElements = (elements: Array<{ type?: string }> | undefined) =>
+  Boolean(elements?.some(element => element?.type === 'forward' || element?.type === 'multiMessage' || element?.type === 'node'))
+
 /** 统计一条消息的正文长度：只算 text 段，@、表情、卡片都不算；按码点算，避免 emoji 被算成两个字 */
 export const countTextLength = (elements: Array<{ type?: string, text?: string }> | undefined) => {
   if (!elements || elements.length === 0) return 0

@@ -1,4 +1,4 @@
-import * as node_karin4 from "node-karin";
+import * as node_karin0 from "node-karin";
 import { Message } from "node-karin";
 
 //#region src/apps/help.d.ts
@@ -31,7 +31,7 @@ declare const helpMenu: ({
 })[];
 declare const helpFallbackText: () => string;
 declare const replyHelp: (e: Message) => Promise<void>;
-declare const help: node_karin4.Command<keyof node_karin4.MessageEventMap>;
+declare const help: node_karin0.Command<keyof node_karin0.MessageEventMap>;
 //# sourceMappingURL=help.d.ts.map
 //#endregion
 export { help, helpAliases, helpFallbackText, helpMenu, helpReg, replyHelp };
