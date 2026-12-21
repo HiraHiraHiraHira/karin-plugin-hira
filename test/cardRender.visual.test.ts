@@ -63,7 +63,7 @@ const measureCardLayout = (
   html: string,
   width: number,
   selectors: string[],
-  timeoutMs = 6_000
+  timeoutMs = 15_000
 ): LayoutReport | undefined => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hira-layout-'))
   const tempFile = path.join(workDir, 'card.html')

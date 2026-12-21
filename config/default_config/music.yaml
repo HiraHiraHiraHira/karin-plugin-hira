@@ -24,6 +24,7 @@ highQuality: false
 # oidb     = 插件自己拼 OIDB 0xb77_9 包经 send_packet 发出：不依赖第三方、失败有回执、可熔断，QQ音乐首选
 # ark      = 第三方签名服务换一张签好名的卡片，用 json 段发出（可观测、可熔断；依赖外部站点）
 # music    = 自定义 music 段，签名由协议端内置服务完成（失败时协议端会静默丢元素，只能当兜底）
+# 注意：不要改动 NapCat 全局 musicSignUrl（会影响其它插件）；改签名站只改下方 card.ark.apiUrl
 card:
   channels:
     - platform
