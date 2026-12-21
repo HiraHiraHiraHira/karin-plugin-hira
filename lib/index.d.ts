@@ -3,4 +3,3 @@ sideEffect();
 
 //#endregion
 export {};
-//# sourceMappingURL=index.d.ts.map

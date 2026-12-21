@@ -1,11 +1,8 @@
-import * as node_karin7 from "node-karin";
+import * as node_karin from "node-karin";
 import { Message } from "node-karin";
 
 //#region src/apps/meme.d.ts
 declare const memeHandler: (e: Message, next?: () => unknown) => Promise<unknown>;
-declare const meme: node_karin7.Command<keyof node_karin7.MessageEventMap>;
-//# sourceMappingURL=meme.d.ts.map
-
+declare const meme: node_karin.Command<keyof node_karin.MessageEventMap>;
 //#endregion
 export { meme, memeHandler };
-//# sourceMappingURL=meme.d.ts.map

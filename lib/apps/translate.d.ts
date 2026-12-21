@@ -1,4 +1,4 @@
-import * as node_karin2 from "node-karin";
+import * as node_karin from "node-karin";
 import { Message } from "node-karin";
 
 //#region src/shared/quotedMessage.d.ts
@@ -13,14 +13,10 @@ declare const findQuotedMessageId: (elements: unknown) => string | undefined;
  * 引用消息的纯文本：只拼 text 段并 trim，避免图片/表情占位串污染翻译等下游。
  */
 declare const extractQuotedText: (e: Message) => Promise<string | undefined>;
-//# sourceMappingURL=quotedMessage.d.ts.map
 //#endregion
 //#region src/apps/translate.d.ts
 declare const translateReg: RegExp;
 declare const translateHandler: (e: Message, next?: () => unknown) => Promise<unknown>;
-declare const translate: node_karin2.Command<keyof node_karin2.MessageEventMap>;
-//# sourceMappingURL=translate.d.ts.map
-
+declare const translate: node_karin.Command<keyof node_karin.MessageEventMap>;
 //#endregion
 export { extractQuotedText, findQuotedMessageId as findReplyId, translate, translateHandler, translateReg };
-//# sourceMappingURL=translate.d.ts.map

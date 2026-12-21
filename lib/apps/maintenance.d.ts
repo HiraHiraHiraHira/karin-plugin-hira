@@ -1,4 +1,4 @@
-import * as node_karin4 from "node-karin";
+import * as node_karin from "node-karin";
 
 //#region src/apps/maintenance.d.ts
 
@@ -10,8 +10,6 @@ import * as node_karin4 from "node-karin";
  *
  * `cleanupRuntimeTemp` 内部会读 `runtime.cleanupEnabled`，开关关闭时不做任何清理。
  */
-declare const tempCleanup: node_karin4.Task;
-//# sourceMappingURL=maintenance.d.ts.map
+declare const tempCleanup: node_karin.Task;
 //#endregion
 export { tempCleanup };
-//# sourceMappingURL=maintenance.d.ts.map

@@ -1,11 +1,8 @@
-import * as node_karin15 from "node-karin";
+import * as node_karin from "node-karin";
 
 //#region src/apps/musicCardStatus.d.ts
 declare const musicCardStatusReg: RegExp;
 declare const musicCardStatusText: () => string;
-declare const musicCardStatus: node_karin15.Command<keyof node_karin15.MessageEventMap>;
-//# sourceMappingURL=musicCardStatus.d.ts.map
-
+declare const musicCardStatus: node_karin.Command<keyof node_karin.MessageEventMap>;
 //#endregion
 export { musicCardStatus, musicCardStatusReg, musicCardStatusText };
-//# sourceMappingURL=musicCardStatus.d.ts.map

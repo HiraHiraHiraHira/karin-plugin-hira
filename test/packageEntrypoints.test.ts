@@ -5,6 +5,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { findPackageEntrypointViolations, type PackageManifest } from './guardrails/helpers'
+import { normalizeDtsNamespaceAliases } from '../tsdown.config'
 
 const writeFile = (root: string, rel: string, content = '') => {
   const full = path.join(root, rel)
@@ -18,6 +19,52 @@ describe('package entrypoints & shipped build artifacts', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as PackageManifest
 
     expect(findPackageEntrypointViolations(repoRoot, pkg)).toEqual([])
+  })
+
+  it('keeps emitted lib/**/*.d.ts free of nondeterministic numbered namespace aliases and dangling d.ts.map comments', () => {
+    const libRoot = path.join(process.cwd(), 'lib')
+    const dtsFiles: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (entry.name.endsWith('.d.ts')) dtsFiles.push(full)
+      }
+    }
+    walk(libRoot)
+    expect(dtsFiles.length).toBeGreaterThan(0)
+
+    for (const file of dtsFiles) {
+      const content = fs.readFileSync(file, 'utf8')
+      expect(content, `${file} has numbered namespace alias`).not.toMatch(/^import \* as [A-Za-z_$][A-Za-z0-9_$]*\d+ from /m)
+      expect(content, `${file} has dangling d.ts.map comment`).not.toMatch(/sourceMappingURL=.*\.d\.ts\.map/)
+    }
+  })
+
+  it('normalizeDtsNamespaceAliases deterministically renames numbered aliases while avoiding collisions and string/member corruption', () => {
+    const basic = [
+      'import * as node_karin24 from "node-karin";',
+      'declare const summary: node_karin24.Command<keyof node_karin24.MessageEventMap>;',
+      '//# sourceMappingURL=summary.d.ts.map',
+      'export { summary };'
+    ].join('\n')
+    expect(normalizeDtsNamespaceAliases(basic)).toBe([
+      'import * as node_karin from "node-karin";',
+      'declare const summary: node_karin.Command<keyof node_karin.MessageEventMap>;',
+      'export { summary };'
+    ].join('\n'))
+
+    // Collision + property access + string literal edge case
+    const colliding = [
+      'import * as node_karin7 from "node-karin";',
+      'declare const node_karin: "node_karin7";',
+      'type Ref = { node_karin7: node_karin7.Message };'
+    ].join('\n')
+    expect(normalizeDtsNamespaceAliases(colliding)).toBe([
+      'import * as node_karin_1 from "node-karin";',
+      'declare const node_karin: "node_karin7";',
+      'type Ref = { node_karin7: node_karin_1.Message };'
+    ].join('\n'))
   })
 
   it('accepts valid layouts with prerelease engines.node and special app filenames', () => {

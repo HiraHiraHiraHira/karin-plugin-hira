@@ -1,4 +1,4 @@
-import * as node_karin22 from "node-karin";
+import * as node_karin from "node-karin";
 import { Message } from "node-karin";
 
 //#region src/apps/switches.d.ts
@@ -14,9 +14,6 @@ declare const switchHandler: (e: Message, next?: () => unknown) => Promise<unkno
  * `groups.json` 的 disable 是按产物文件名匹配的（`karin-plugin-hira:music.js`），
  * 点歌被某个群禁掉时会把同文件的开关命令一起带走，群里就再也改不了开关。
  */
-declare const switchesCommand: node_karin22.Command<keyof node_karin22.MessageEventMap>;
-//# sourceMappingURL=switches.d.ts.map
-
+declare const switchesCommand: node_karin.Command<keyof node_karin.MessageEventMap>;
 //#endregion
 export { switchHandler, switchesCommand, toggleText };
-//# sourceMappingURL=switches.d.ts.map
