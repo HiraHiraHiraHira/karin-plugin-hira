@@ -215,7 +215,10 @@ const resolverPlatformTone = (platform: ResolvedPost['platform']) => (
 )
 
 const resolverPreviewCover = (post: ResolvedPost) => {
-  const cover = selectBestImageUrl([post.extras?.coverUrl, ...post.images])
+  const explicitCover = post.extras?.coverUrl?.trim()
+  // 已内联的 data:image/ 封面（如微博/贴吧防盗链图）优先直接使用，避免被远程原图抢回导致裂图
+  if (explicitCover && /^data:image\//i.test(explicitCover)) return explicitCover
+  const cover = selectBestImageUrl([explicitCover, ...post.images])
   return cover && isUsableImageUrl(cover) ? cover : undefined
 }
 

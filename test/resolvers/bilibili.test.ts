@@ -582,7 +582,7 @@ describe('bilibili resolver helpers', () => {
                 bandwidth: 1000000,
                 codecs: 'avc1.640028',
                 baseUrl: 'https://upos-sz-mirrorcosov.bilivideo.com/v1.m4s',
-                backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/v1.m4s']
+                backupUrl: ['https://upos-hz-mirrorakam.akamaized.net/v1.m4s']
               }],
               audio: [{
                 id: 30280,
@@ -603,9 +603,16 @@ describe('bilibili resolver helpers', () => {
     if ('ok' in result) throw new Error('expected successful result')
     expect(result.videos[0]).toEqual({
       url: 'https://upos-sz-mirrorcosov.bilivideo.com/v1.m4s',
-      backupUrls: ['https://upos-sz-mirrorali.bilivideo.com/v1.m4s'],
+      backupUrls: [
+        'https://upos-hz-mirrorakam.akamaized.net/v1.m4s',
+        'https://upos-sz-mirrorcoso1.bilivideo.com/v1.m4s',
+        'https://upos-sz-mirrorhwo1.bilivideo.com/v1.m4s'
+      ],
       audioUrl: 'https://upos-sz-mirrorcosov.bilivideo.com/a1.m4s',
-      audioBackupUrls: ['https://upos-sz-mirrorhw.bilivideo.com/a1.m4s']
+      audioBackupUrls: [
+        'https://upos-sz-mirrorhw.bilivideo.com/a1.m4s',
+        'https://upos-sz-mirrorcoso1.bilivideo.com/a1.m4s'
+      ]
     })
   })
 })

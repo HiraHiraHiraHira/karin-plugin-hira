@@ -204,7 +204,11 @@ const replaceBilibiliP2PUrl = (url: string) => {
       parsed.host = 'upos-sz-mirrorhwo1.bilivideo.com'
     } else if (/upos-sz-estgoss\.bilivideo\.com/.test(host) || /upos-sz-mirrorali(?:ov|b)?\.bilivideo\.com/.test(host)) {
       parsed.host = 'upos-sz-mirroralio1.bilivideo.com'
-    } else if (host.endsWith('.mcdn.bilivideo.cn') || /cn(?:-[a-z]+){2}(?:-\d{2}){2}\.bilivideo\.com/.test(host)) {
+    } else if (
+      /upos-sz-mirrorcos(?:ov|b)?\.bilivideo\.com/.test(host)
+      || host.endsWith('.mcdn.bilivideo.cn')
+      || /cn(?:-[a-z]+){2}(?:-\d{2}){2}\.bilivideo\.com/.test(host)
+    ) {
       parsed.host = 'upos-sz-mirrorcoso1.bilivideo.com'
     } else if (host.endsWith('.szbdyd.com')) {
       const source = parsed.searchParams.get('xy_usource')
@@ -251,8 +255,12 @@ const streamCandidatesOf = (value: unknown): { url: string, backupUrls: string[]
     ? selectBilibiliCdnUrl(primary, backups)
     : (backups.length > 0 ? selectBilibiliCdnUrl(backups[0], backups.slice(1)) : undefined)
   if (!selected) return undefined
+  const rawCandidates = [primary, ...backups].filter((candidate): candidate is string => Boolean(candidate))
+  const rewrittenMirrors = rawCandidates
+    .map(candidate => replaceBilibiliP2PUrl(candidate))
+    .filter(candidate => Boolean(candidate))
   const backupUrls = Array.from(new Set(
-    [primary, ...backups].filter((candidate): candidate is string => Boolean(candidate) && candidate !== selected)
+    [...rawCandidates, ...rewrittenMirrors].filter(candidate => candidate !== selected)
   ))
   return { url: selected, backupUrls }
 }

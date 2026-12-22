@@ -184,6 +184,24 @@ describe('cardRender', () => {
     expect(resolverHtml).not.toContain('javascript:alert(1)')
   })
 
+  it('keeps inlined data:image cover URLs even when base64 contains width/thumb substrings alongside remote images', () => {
+    const inlinedCover = 'data:image/jpeg;base64,/9j/w32/thumb/blur/AQIDBA=='
+    const html = buildResolverPreviewCardHtml({
+      platform: 'weibo',
+      displayName: '微博',
+      title: '防盗链测试',
+      pageUrl: 'https://weibo.com/1/abc',
+      videos: [],
+      images: ['https://wx2.sinaimg.cn/mw2000/remote.jpg'],
+      extras: {
+        coverUrl: inlinedCover,
+        authorAvatar: 'data:image/jpeg;base64,/9j/w16/avatar=='
+      }
+    })
+    expect(html).toContain(`src="${inlinedCover}"`)
+    expect(html).not.toContain('https://wx2.sinaimg.cn/mw2000/remote.jpg')
+  })
+
   it('builds status cards for derivative status-like replies', () => {
     const html = buildStatusCardHtml({
       title: '运行状态',

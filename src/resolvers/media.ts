@@ -38,9 +38,13 @@ const widthFromUrl = (url: string) => {
   return 0
 }
 
+const isInlineImageDataUrl = (url: string) => /^data:image\//i.test(url)
+
 export const imageQuality = (url: string): ImageQuality => {
   const clean = trimUrl(url).toLowerCase()
   if (!clean) return 'blurred'
+  // 内联 data:image/ 的 base64 串可能偶然撞上 /w\d+/ 或 blur/thumb 子串，不得按 URL 规则降权
+  if (isInlineImageDataUrl(clean)) return 'original'
   if (/blur|blurred|mosaic|placeholder|blurhash|imageMogr2\/blur/i.test(clean)) return 'blurred'
   if (/\/(?:thumb|thumbnail|preview|small)(?:[/?#]|$)|(?:^|[?&])thumb=|\/s\d{2,3}\//i.test(clean)) return 'thumbnail'
 
@@ -57,7 +61,11 @@ const qualityBaseScore = (quality: ImageQuality) => ({
   blurred: 0
 })[quality]
 
-const imageScore = (url: string) => qualityBaseScore(imageQuality(url)) + Math.min(widthFromUrl(url), 3000)
+const imageScore = (url: string) => {
+  const clean = trimUrl(url)
+  if (isInlineImageDataUrl(clean)) return qualityBaseScore('original') + 3000
+  return qualityBaseScore(imageQuality(clean)) + Math.min(widthFromUrl(clean), 3000)
+}
 
 export const isUsableImageUrl = (url: string) => {
   const quality = imageQuality(url)
