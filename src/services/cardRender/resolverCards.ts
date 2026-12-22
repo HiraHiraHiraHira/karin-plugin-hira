@@ -219,12 +219,19 @@ const resolverPreviewCover = (post: ResolvedPost) => {
   return cover && isUsableImageUrl(cover) ? cover : undefined
 }
 
+const safeCardImageUrl = (url: string | undefined) => {
+  const trimmed = url?.trim()
+  if (!trimmed) return undefined
+  return /^(?:https?:\/\/|data:image\/)/i.test(trimmed) ? trimmed : undefined
+}
+
 const avatarInitial = (author: string) => author.trim().slice(0, 1) || '?'
 
 export const buildResolverPreviewCardHtml = (post: ResolvedPost, defaultDescription?: string, options: ResolverPreviewCardOptions = {}) => {
   const extras = post.extras || {}
   const commentsEnabled = options.commentsEnabled ?? true
-  const cover = resolverPreviewCover(post)
+  const cover = safeCardImageUrl(resolverPreviewCover(post))
+  const authorAvatar = safeCardImageUrl(extras.authorAvatar)
   const tags = (extras.tags || []).slice(0, 4)
   const title = compactText(post.title || post.displayName, 58)
   const rawDescription = commentsEnabled ? post.description : stripResolverCommentSections(post.description || '')
@@ -252,8 +259,8 @@ export const buildResolverPreviewCardHtml = (post: ResolvedPost, defaultDescript
           <div class="resolver-preview-content">
             <h1 class="resolver-preview-title">${escapeHtml(title)}</h1>
             <div class="resolver-preview-author">
-              ${extras.authorAvatar
-                ? `<img class="resolver-preview-avatar" src="${escapeHtml(extras.authorAvatar)}" alt="">`
+              ${authorAvatar
+                ? `<img class="resolver-preview-avatar" src="${escapeHtml(authorAvatar)}" alt="">`
                 : `<div class="resolver-preview-avatar-fallback">${escapeHtml(avatarText)}</div>`}
               <div>
                 <div class="resolver-preview-author-name">${escapeHtml(author)}</div>

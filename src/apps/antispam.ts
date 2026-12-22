@@ -11,17 +11,49 @@ import { groupIdOf, isAdminOrMaster, isGroupMessage, isGroupModuleEnabled, isHir
 
 const tracker = new AntispamTracker()
 
-/** 同一个群挂多个 Bot 时同一条消息会各投递一次，按内容指纹做短时去重 */
-const recentMessages = new Map<string, number>()
-const dedupeTtlMs = 3000
+/** 同一个群挂多个 Bot 时同一条消息会各投递一次，按内容指纹 + 各 Bot 次数做短时跨 Bot 去重（单/多 Bot 连发相同图均准确计数） */
+type RecentMessageEntry = {
+  at: number
+  counts: Map<string, number>
+  maxCount: number
+}
 
-const isDuplicate = (fingerprint: string, now: number) => {
-  const seenAt = recentMessages.get(fingerprint)
-  if (seenAt !== undefined && now - seenAt < dedupeTtlMs) return true
-  recentMessages.set(fingerprint, now)
-  if (recentMessages.size > 1000) {
-    for (const [key, at] of recentMessages) {
-      if (now - at > dedupeTtlMs) recentMessages.delete(key)
+const recentMessages = new Map<string, RecentMessageEntry>()
+const dedupeTtlMs = 3000
+const maxRecentMessages = 1000
+const maxEventFileBytes = 5 * 1024 * 1024
+
+export const resetAntispamRuntime = () => {
+  tracker.reset()
+  recentMessages.clear()
+}
+
+const isDuplicate = (fingerprint: string, selfId: string, now: number) => {
+  const existing = recentMessages.get(fingerprint)
+  if (existing && now - existing.at < dedupeTtlMs) {
+    const nextCount = (existing.counts.get(selfId) ?? 0) + 1
+    existing.counts.set(selfId, nextCount)
+    if (nextCount <= existing.maxCount) {
+      // 另一个 Bot 收到已经计过的第 nextCount 次同指纹消息：去重
+      return true
+    }
+    // 任意 Bot 见到比当前最大次数更新的一条同内容消息（用户连发同一张图/表情）：刷新窗口并计数
+    existing.maxCount = nextCount
+    existing.at = now
+    recentMessages.delete(fingerprint)
+    recentMessages.set(fingerprint, existing)
+    return false
+  }
+  recentMessages.delete(fingerprint)
+  recentMessages.set(fingerprint, { at: now, counts: new Map([[selfId, 1]]), maxCount: 1 })
+  if (recentMessages.size > maxRecentMessages) {
+    for (const [key, entry] of recentMessages) {
+      if (now - entry.at > dedupeTtlMs) recentMessages.delete(key)
+    }
+    while (recentMessages.size > maxRecentMessages) {
+      const oldest = recentMessages.keys().next().value
+      if (oldest === undefined) break
+      recentMessages.delete(oldest)
     }
   }
   return false
@@ -33,11 +65,20 @@ const eventFile = () => path.join(dataDir(), 'antispam-events.jsonl')
 /** 群号白名单：空 = 所有群；支持逗号/空格/换行分隔 */
 export const parseGroupIds = (raw: string) => raw.split(/[\s,，]+/).map(item => item.trim()).filter(Boolean)
 
-/** 实验期把每次命中原样落盘，方便事后对比不同口径的误伤率 */
+/** 实验期把命中落盘，超过 5 MiB 自动轮转单份备份，避免长期运行撑爆磁盘 */
 const appendEvent = (payload: Record<string, unknown>) => {
   try {
     fs.mkdirSync(dataDir(), { recursive: true })
-    fs.appendFileSync(eventFile(), `${JSON.stringify(payload)}\n`, 'utf8')
+    const target = eventFile()
+    try {
+      const stat = fs.statSync(target)
+      if (stat.size >= maxEventFileBytes) {
+        fs.renameSync(target, `${target}.1`)
+      }
+    } catch {
+      // 文件尚未创建或轮转失败时继续尝试追加
+    }
+    fs.appendFileSync(target, `${JSON.stringify(payload)}\n`, 'utf8')
   } catch (error) {
     logger.warn(`[karin-plugin-hira] 防刷屏事件写入失败: ${error}`)
   }
@@ -90,7 +131,7 @@ export const handleAntispam = async (e: GroupMessage) => {
 
   const now = Date.now()
   const signature = messageSignature(e.elements)
-  if (signature && isDuplicate(`${groupId}:${senderId}:${signature}`, now)) return
+  if (signature && isDuplicate(`${groupId}:${senderId}:${signature}`, String(e.selfId ?? ''), now)) return
   const verdict = tracker.record(`${groupId}:${senderId}`, { images, textLength: effectiveTextLength }, now, {
     mode: antispam.mode,
     threshold: antispam.threshold,
@@ -102,6 +143,8 @@ export const handleAntispam = async (e: GroupMessage) => {
   })
 
   if (!verdict.hit) return
+  // 冷却期内的重复刷屏不再高频写盘，降低磁盘与同步 I/O 压力
+  if (!verdict.fire) return
 
   appendEvent({
     at: new Date(now).toISOString(),
@@ -122,8 +165,6 @@ export const handleAntispam = async (e: GroupMessage) => {
     fire: verdict.fire,
     dryRun
   })
-
-  if (!verdict.fire) return
 
   const notice = buildNotice(antispam.text, verdict)
   if (dryRun) {

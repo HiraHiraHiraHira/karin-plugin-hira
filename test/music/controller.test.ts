@@ -275,7 +275,30 @@ describe('handleMusicMessage', () => {
 
     expect(providerMocks.getPlayable).not.toHaveBeenCalled()
     expect(voiceMocks.resolveVoiceFile).toHaveBeenCalledWith(
-      expect.objectContaining({ audioUrl: 'https://music.example.test/q.mp3' })
+      expect.objectContaining({ audioUrl: 'https://music.example.test/q.mp3', validatePublic: true })
+    )
+  })
+
+  it('does not forward untrusted quoted music card URLs directly to segment.record on high quality voice', async () => {
+    const { handleMusicMessage } = await loadController()
+    const e = eventOf('#高清语音', {
+      elements: [{ type: 'reply', messageId: 'quoted-hq-1' }]
+    })
+    e.bot.getMsg.mockResolvedValue({
+      elements: [{
+        type: 'json',
+        data: JSON.stringify({
+          view: 'music',
+          meta: { music: { title: '晴天', desc: '周杰伦', musicUrl: 'https://music.example.test/hq.mp3' } }
+        })
+      }]
+    })
+
+    await handleMusicMessage(e, next)
+
+    expect(e.reply).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'record', file: 'https://music.example.test/hq.mp3' }))
+    expect(voiceMocks.resolveVoiceFile).toHaveBeenCalledWith(
+      expect.objectContaining({ audioUrl: 'https://music.example.test/hq.mp3', validatePublic: true })
     )
   })
 
@@ -304,5 +327,62 @@ describe('handleMusicMessage', () => {
     // 电台不建会话: 翻页不应再拉同一批电台歌 (评审 I2).
     expect(providerMocks.getPersonalized).not.toHaveBeenCalled()
     expect(messageMocks.replyMusicList).not.toHaveBeenCalled()
+  })
+
+  it('respects explicit song index on #下载音乐 <序号> and truncates overly long filenames', async () => {
+    const { handleMusicMessage } = await loadController()
+    const longTitle = '超长标题'.repeat(60)
+    providerMocks.search.mockResolvedValueOnce([item('s1', '晴天'), item('s2', longTitle)])
+
+    const identity = {
+      userId: 'dl-user',
+      contact: { scene: 'friend', peer: 'dl-user', name: 'dl-user' }
+    }
+    await handleMusicMessage(eventOf('#多选点歌 测试', identity), next)
+
+    const downloadEvent = eventOf('#下载音乐 2', {
+      ...identity,
+      bot: {
+        account: { selfId: 'bot1', name: 'Bot' },
+        getMsg: vi.fn(),
+        sendForwardMsg: vi.fn(async () => ({})),
+        uploadFile: undefined
+      }
+    })
+    await handleMusicMessage(downloadEvent, next)
+
+    expect(providerMocks.getPlayable).toHaveBeenCalledWith(expect.objectContaining({ id: 's2' }))
+    const lastPlainCall = messageMocks.replyPlainText.mock.calls.at(-1) as unknown as [unknown, string] | undefined
+    const sentText = lastPlainCall?.[1] ?? ''
+    expect(sentText).toContain('https://audio.example.test/s2.mp3')
+    const filenameLine = sentText.split('\n')[0] ?? ''
+    expect(Array.from(filenameLine).length).toBeLessThanOrEqual(85)
+  })
+
+  it('blocks downloading or voicing cardOnly tracks instead of downloading HTML 404 pages', async () => {
+    const { handleMusicMessage } = await loadController()
+    providerMocks.search.mockResolvedValueOnce([item('vip-1', '会员曲')])
+    providerMocks.getPlayable.mockResolvedValueOnce({
+      item: item('vip-1', '会员曲'),
+      audioUrl: 'https://music.163.com/song/media/outer/url?id=vip-1',
+      cardOnly: true
+    })
+
+    const identity = {
+      userId: 'vip-user',
+      contact: { scene: 'friend', peer: 'vip-user', name: 'vip-user' }
+    }
+    await handleMusicMessage(eventOf('#多选点歌 会员曲', identity), next)
+    await handleMusicMessage(eventOf('#下载音乐 1', identity), next)
+    expect(messageMocks.replyText).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('暂不支持下载'))
+
+    providerMocks.getPlayable.mockResolvedValueOnce({
+      item: item('vip-1', '会员曲'),
+      audioUrl: 'https://music.163.com/song/media/outer/url?id=vip-1',
+      cardOnly: true
+    })
+    await handleMusicMessage(eventOf('#语音 1', identity), next)
+    expect(voiceMocks.resolveVoiceFile).not.toHaveBeenCalled()
+    expect(messageMocks.replyText).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('暂不支持发送语音'))
   })
 })

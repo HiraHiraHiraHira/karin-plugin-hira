@@ -38,6 +38,7 @@ export const setValue = (source: ConfigType, path: ConfigPath, value: unknown): 
 }
 
 export const toNumber = (value: string, fallback: number): number => {
+  if (value.trim() === '') return fallback
   const numberValue = Number(value)
   return Number.isFinite(numberValue) ? numberValue : fallback
 }

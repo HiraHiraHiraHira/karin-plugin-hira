@@ -53,6 +53,7 @@ const validateShape = (value: unknown, schema: unknown, path: string, errors: st
 const validateNumberRule = (config: HiraConfig, rule: ConfigNumberRule) => {
   const value = Number(getConfigPathValue(config, rule.path))
   if (!Number.isFinite(value)) return `${rule.path} 必须是数字`
+  if (rule.integer !== false && !Number.isInteger(value)) return `${rule.path} 必须是整数`
   if (value < rule.min || value > rule.max) return `${rule.path} 必须在 ${rule.min} 到 ${rule.max} 之间`
   return undefined
 }

@@ -241,14 +241,20 @@ export const selectBilibiliCdnUrl = (baseUrl: string, backupUrls: string[] = [])
   return replaceBilibiliP2PUrl(baseUrl) || baseUrl
 }
 
-const streamUrlOf = (value: unknown) => {
+const streamCandidatesOf = (value: unknown): { url: string, backupUrls: string[] } | undefined => {
   const item = asObject(value)
   if (!item) return undefined
   const primary = [item.url, item.baseUrl, item.base_url]
     .find((candidate): candidate is string => typeof candidate === 'string' && Boolean(candidate))
   const backups = stringArray(item.backupUrl ?? item.backup_url)
-  if (!primary) return backups.length > 0 ? selectBilibiliCdnUrl(backups[0], backups.slice(1)) : undefined
-  return selectBilibiliCdnUrl(primary, backups)
+  const selected = primary
+    ? selectBilibiliCdnUrl(primary, backups)
+    : (backups.length > 0 ? selectBilibiliCdnUrl(backups[0], backups.slice(1)) : undefined)
+  if (!selected) return undefined
+  const backupUrls = Array.from(new Set(
+    [primary, ...backups].filter((candidate): candidate is string => Boolean(candidate) && candidate !== selected)
+  ))
+  return { url: selected, backupUrls }
 }
 
 /** playurl 响应里普通视频走 `data`, 番剧走 `result`, 两者结构一致。 */
@@ -260,7 +266,7 @@ const playUrlRoot = (payload: unknown) => {
 const selectBilibiliDurl = (payload: unknown) => {
   const data = playUrlRoot(payload)
   const durl = Array.isArray(data?.durl) ? data.durl : []
-  return streamUrlOf(durl[0])
+  return streamCandidatesOf(durl[0])
 }
 
 export const selectBestBilibiliStream = (streams: unknown[], codecPreference: BilibiliCodecPreference = 'auto', maxQuality?: number) => {
@@ -268,14 +274,16 @@ export const selectBestBilibiliStream = (streams: unknown[], codecPreference: Bi
   const candidates = streams
     .map(stream => {
       const item = asObject(stream)
+      const resolved = streamCandidatesOf(item)
       return {
         id: Number(item?.id ?? item?.quality ?? 0),
         bandwidth: Number(item?.bandwidth ?? 0),
         codecs: String(item?.codecs || ''),
-        url: streamUrlOf(item)
+        url: resolved?.url,
+        backupUrls: resolved?.backupUrls ?? []
       }
     })
-    .filter((item): item is { id: number, bandwidth: number, codecs: string, url: string } => Boolean(item.url))
+    .filter((item): item is { id: number, bandwidth: number, codecs: string, url: string, backupUrls: string[] } => Boolean(item.url))
   const quality = Number(maxQuality)
   const qualityCandidates = Number.isFinite(quality) && quality > 0
     ? candidates.filter(item => item.id <= quality)
@@ -297,7 +305,14 @@ const selectBilibiliDash = (payload: unknown, codecPreference: BilibiliCodecPref
   const audios = Array.isArray(dash?.audio) ? dash.audio : []
   const video = selectBestBilibiliStream(videos, codecPreference, maxQuality)
   const audio = selectBestBilibiliStream(audios, 'auto')
-  return video ? { videoUrl: video.url, audioUrl: audio?.url } : undefined
+  return video
+    ? {
+        videoUrl: video.url,
+        videoBackupUrls: video.backupUrls,
+        audioUrl: audio?.url,
+        audioBackupUrls: audio?.backupUrls ?? []
+      }
+    : undefined
 }
 
 /**
@@ -471,8 +486,8 @@ const attachBilibiliPlayUrl = async (
   }
 
   const dash = selectBilibiliDash(playPayload, codec, quality)
-  const progressiveUrl = dash ? undefined : selectBilibiliDurl(playPayload)
-  if (!dash && !progressiveUrl) {
+  const progressive = dash ? undefined : selectBilibiliDurl(playPayload)
+  if (!dash && !progressive) {
     logResolverStage({
       platform: 'bilibili',
       stage: 'media',
@@ -484,8 +499,16 @@ const attachBilibiliPlayUrl = async (
   }
 
   const videos: ResolverVideo[] = dash
-    ? [{ url: dash.videoUrl, ...(dash.audioUrl ? { audioUrl: dash.audioUrl } : {}) }]
-    : [{ url: progressiveUrl as string }]
+    ? [{
+        url: dash.videoUrl,
+        ...(dash.videoBackupUrls.length > 0 ? { backupUrls: dash.videoBackupUrls } : {}),
+        ...(dash.audioUrl ? { audioUrl: dash.audioUrl } : {}),
+        ...(dash.audioBackupUrls.length > 0 ? { audioBackupUrls: dash.audioBackupUrls } : {})
+      }]
+    : [{
+        url: progressive!.url,
+        ...(progressive!.backupUrls.length > 0 ? { backupUrls: progressive!.backupUrls } : {})
+      }]
 
   const extraLine = extraDescription ? await extraDescription() : undefined
   let resolved: ResolvedPost = {

@@ -15,6 +15,7 @@ import { sendForwardOrFallback } from '@/services/resolverForward'
 import { errorMessage, guardHiraHandler, isGroupModuleEnabled } from '@/shared/appRuntime'
 
 const MEME_MODULE_ID = 'light:meme'
+const inFlightMemeRequests = new Set<string>()
 
 const resolveScopeKey = (e: Message) => {
   const groupId = 'groupId' in e && typeof e.groupId === 'string' ? e.groupId : ''
@@ -68,14 +69,24 @@ export const memeHandler = guardHiraHandler({
         await replyPlainText(e, `表情搜索冷却中，请 ${remaining} 秒后再试。`)
         return true
       }
-      recordMemeCooldown(scopeKey, 'search')
-      const count = resolveMemeCount(command.count)
-      const urls = await searchMemeImages(command.keyword, count, scopeKey)
-      if (urls.length === 0) {
-        await replyPlainText(e, `未找到与「${command.keyword}」相关的表情包；发送 #表情包图源 可直接访问在线图库网站。`)
+      const flightKey = `${scopeKey}:search`
+      if (inFlightMemeRequests.has(flightKey)) {
+        await replyPlainText(e, '正在搜索表情包，请稍候。')
         return true
       }
-      await sendMemeImages(e, urls, `「${command.keyword}」表情包`)
+      inFlightMemeRequests.add(flightKey)
+      try {
+        const count = resolveMemeCount(command.count)
+        const urls = await searchMemeImages(command.keyword, count, scopeKey)
+        if (urls.length === 0) {
+          await replyPlainText(e, `未找到与「${command.keyword}」相关的表情包；发送 #表情包图源 可直接访问在线图库网站。`)
+          return true
+        }
+        recordMemeCooldown(scopeKey, 'search')
+        await sendMemeImages(e, urls, `「${command.keyword}」表情包`)
+      } finally {
+        inFlightMemeRequests.delete(flightKey)
+      }
       return true
     }
 
@@ -87,13 +98,23 @@ export const memeHandler = guardHiraHandler({
       await replyPlainText(e, `随机${category.name}冷却中，请 ${remaining} 秒后再试。`)
       return true
     }
-    recordMemeCooldown(scopeKey, category.id)
-    const count = resolveMemeCount(command.count)
-    const urls = await getRandomMemeImages(category, count, scopeKey)
-    if (urls.length === 0) {
-      throw new Error(`随机${category.name}图源暂时不可用，请稍后再试`)
+    const flightKey = `${scopeKey}:${category.id}`
+    if (inFlightMemeRequests.has(flightKey)) {
+      await replyPlainText(e, `正在获取随机${category.name}，请稍候。`)
+      return true
     }
-    await sendMemeImages(e, urls, `${category.name}表情包`)
+    inFlightMemeRequests.add(flightKey)
+    try {
+      const count = resolveMemeCount(command.count)
+      const urls = await getRandomMemeImages(category, count, scopeKey)
+      if (urls.length === 0) {
+        throw new Error(`随机${category.name}图源暂时不可用，请稍后再试`)
+      }
+      recordMemeCooldown(scopeKey, category.id)
+      await sendMemeImages(e, urls, `${category.name}表情包`)
+    } finally {
+      inFlightMemeRequests.delete(flightKey)
+    }
   } catch (error) {
     await replyPlainText(e, errorMessage(error))
   }

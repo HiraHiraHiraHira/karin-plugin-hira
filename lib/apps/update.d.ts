@@ -25,7 +25,8 @@ declare const UPDATE_LAST_CHECK_KEY = "hira:update:lastCheckAt";
 //#region src/apps/update.d.ts
 declare const updateReg: RegExp;
 declare const hiraUpdateHook: number;
+declare const hiraUpdateGroupHook: number;
 declare const hiraUpdateCommand: node_karin.Command<keyof node_karin.MessageEventMap>;
 declare const update: node_karin.Task;
 //#endregion
-export { UPDATE_LAST_CHECK_KEY, UPDATE_LOCK_KEY, UPDATE_MSGID_KEY, checkAndNotifyUpdate, handleHiraUpdate, handleHiraUpdateReply, hiraUpdateCommand, hiraUpdateHook, resolveGitUpdateTarget, resolveUpdateCheckSource, update, updateReg };
+export { UPDATE_LAST_CHECK_KEY, UPDATE_LOCK_KEY, UPDATE_MSGID_KEY, checkAndNotifyUpdate, handleHiraUpdate, handleHiraUpdateReply, hiraUpdateCommand, hiraUpdateGroupHook, hiraUpdateHook, resolveGitUpdateTarget, resolveUpdateCheckSource, update, updateReg };

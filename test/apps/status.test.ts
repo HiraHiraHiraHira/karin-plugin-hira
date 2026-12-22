@@ -43,6 +43,14 @@ describe('status command', () => {
     ])
   })
 
+  it('includes meme, antispam, and updateNotify in fallback status text', async () => {
+    const { statusText } = await import('@/apps/status')
+    const text = statusText()
+    expect(text).toContain('表情包：')
+    expect(text).toContain('防刷屏：')
+    expect(text).toContain('更新推送：')
+  })
+
   it('silently passes cleanup to the next handler for non-masters', async () => {
     const { cleanup } = await import('@/apps/status')
     const command = cleanup as unknown as {

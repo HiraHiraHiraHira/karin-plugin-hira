@@ -17,6 +17,8 @@ describe('开关命令解析', () => {
     expect(parseSwitchCommand('#医药关闭')).toEqual({ type: 'toggle', groupId: undefined, moduleId: 'light:query', enabled: false })
     expect(parseSwitchCommand('#翻译关闭')).toEqual({ type: 'toggle', groupId: undefined, moduleId: 'translate', enabled: false })
     expect(parseSwitchCommand('#总结关闭')).toEqual({ type: 'toggle', groupId: undefined, moduleId: 'summary', enabled: false })
+    expect(parseSwitchCommand('  #点歌关闭  ')).toEqual({ type: 'toggle', groupId: undefined, moduleId: 'music', enabled: false })
+    expect(isSwitchCommand(' #开关 ')).toBe(true)
   })
 
   it('长命令词优先，不被短别名截断', () => {

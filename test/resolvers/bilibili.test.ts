@@ -555,4 +555,57 @@ describe('bilibili resolver helpers', () => {
     expect(result.description).toContain('今日话题')
     expect(result.description).toContain('正文内容')
   })
+
+  it('preserves backup CDN urls on DASH video and audio streams for download failover', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/web-interface/view')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            bvid: 'BV14A31eZEH8',
+            cid: 123456,
+            title: '备用线路测试',
+            desc: '',
+            pic: 'https://i0.hdslb.com/cover.jpg',
+            duration: 30,
+            owner: { name: 'UP主' }
+          }
+        }), { status: 200 })
+      }
+      if (url.includes('/player/wbi/playurl') || url.includes('/player/playurl')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            dash: {
+              video: [{
+                id: 80,
+                bandwidth: 1000000,
+                codecs: 'avc1.640028',
+                baseUrl: 'https://upos-sz-mirrorcosov.bilivideo.com/v1.m4s',
+                backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/v1.m4s']
+              }],
+              audio: [{
+                id: 30280,
+                bandwidth: 192000,
+                codecs: 'mp4a.40.2',
+                baseUrl: 'https://upos-sz-mirrorcosov.bilivideo.com/a1.m4s',
+                backupUrl: ['https://upos-sz-mirrorhw.bilivideo.com/a1.m4s']
+              }]
+            }
+          }
+        }), { status: 200 })
+      }
+      throw new Error(`unexpected url: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await resolveBilibili('https://www.bilibili.com/video/BV14A31eZEH8')
+    if ('ok' in result) throw new Error('expected successful result')
+    expect(result.videos[0]).toEqual({
+      url: 'https://upos-sz-mirrorcosov.bilivideo.com/v1.m4s',
+      backupUrls: ['https://upos-sz-mirrorali.bilivideo.com/v1.m4s'],
+      audioUrl: 'https://upos-sz-mirrorcosov.bilivideo.com/a1.m4s',
+      audioBackupUrls: ['https://upos-sz-mirrorhw.bilivideo.com/a1.m4s']
+    })
+  })
 })

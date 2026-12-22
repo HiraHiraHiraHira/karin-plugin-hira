@@ -74,4 +74,20 @@ describe('custom WebUI validation', () => {
       'meme.sites[0].url': '必须是有效的 http(s) 地址'
     })
   })
+
+  it('allows single masked deeplxApi but rejects mixing mask with new mirror URLs', () => {
+    const maskedOnly = structuredClone(defaultConfig)
+    maskedOnly.translate.deeplxApi = '********'
+    expect(validateConfig(maskedOnly)).toEqual({})
+
+    const mixedMask = structuredClone(defaultConfig)
+    mixedMask.translate.deeplxApi = '********,https://mirror2.example/translate'
+    expect(validateConfig(mixedMask)['translate.deeplxApi']).toContain('不要混用掩码')
+  })
+
+  it('rejects fractional values on integer config fields like music.pageSize', () => {
+    const config = structuredClone(defaultConfig)
+    config.music.pageSize = 2.5
+    expect(validateConfig(config)['music.pageSize']).toBe('必须是整数')
+  })
 })

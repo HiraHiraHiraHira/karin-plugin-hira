@@ -22,6 +22,10 @@ export const validateConfig = (config: ConfigType | null): Record<string, string
     const value = Number(raw)
     if (!Number.isFinite(value) || value < rule.min || value > rule.max) {
       errors[rule.path] = rule.webMessage || `必须在 ${rule.min} 到 ${rule.max} 之间`
+      continue
+    }
+    if (rule.integer !== false && !Number.isInteger(value)) {
+      errors[rule.path] = '必须是整数'
     }
   }
 
@@ -65,9 +69,16 @@ export const validateConfig = (config: ConfigType | null): Record<string, string
     }
 
     if (rule.commaSeparated && typeof raw === 'string' && raw.includes(',')) {
-      const invalid = raw
-        .split(',')
-        .map((item) => validateHttpUrlReason(item, urlOptions))
+      const parts = raw.split(',').map((item) => item.trim())
+      if (parts.some((item) => item === SENSITIVE_COOKIE_MASK)) {
+        errors[rule.path] = '修改多个镜像地址时请填写完整地址，不要混用掩码'
+        continue
+      }
+      const invalid = parts
+        .map((item) => validateHttpUrlReason(item, {
+          allowEmpty: Boolean(rule.allowEmpty),
+          allowCredentials: Boolean(rule.allowCredentials)
+        }))
         .find(Boolean)
       if (invalid) errors[rule.path] = invalid
       continue

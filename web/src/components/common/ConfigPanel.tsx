@@ -57,13 +57,28 @@ const ConfigPanel = ({ device = 'desktop' }: ConfigPanelProps) => {
     return validateConfig(config)
   }, [config])
 
-  const hasValidationError = useMemo(() => {
-    return Object.values(validationErrors).some(Boolean)
+  const validationEntries = useMemo(() => {
+    return Object.entries(validationErrors).filter(([, message]) => Boolean(message))
   }, [validationErrors])
 
+  const hasValidationError = validationEntries.length > 0
+
+  const errorCountByTab = useMemo(() => {
+    const counts: Partial<Record<ConfigFileKey, number>> = {}
+    for (const [path] of validationEntries) {
+      const tabKey = path.split('.')[0] as ConfigFileKey
+      counts[tabKey] = (counts[tabKey] ?? 0) + 1
+    }
+    return counts
+  }, [validationEntries])
+
+  const tabLabelByKey = useMemo(() => {
+    return Object.fromEntries(configFiles.map((item) => [item.key, item.label])) as Record<ConfigFileKey, string>
+  }, [])
+
   const saveActionActive = useMemo(() => {
-    return hasChanges && !hasValidationError && !loading
-  }, [hasChanges, hasValidationError, loading])
+    return hasChanges && !hasValidationError && !loading && !saving
+  }, [hasChanges, hasValidationError, loading, saving])
 
   const updateConfigValue = useMemoizedFn((path: ConfigPath, value: unknown) => {
     setPanelState((current) => {
@@ -77,7 +92,7 @@ const ConfigPanel = ({ device = 'desktop' }: ConfigPanelProps) => {
   })
 
   const handleSave = useMemoizedFn(() => {
-    if (!config || hasValidationError) return
+    if (!config || !hasChanges || hasValidationError || saving) return
 
     const nextConfig = config
     const savePromise = submitConfig(nextConfig).then((savedConfig) => {
@@ -90,6 +105,18 @@ const ConfigPanel = ({ device = 'desktop' }: ConfigPanelProps) => {
       error: (error) => error instanceof Error ? error.message : '保存配置失败'
     })
   })
+
+  useEffect(() => {
+    if (!hasChanges) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [hasChanges])
 
   const handleReset = useMemoizedFn(() => {
     fetchConfig()
@@ -199,16 +226,60 @@ const ConfigPanel = ({ device = 'desktop' }: ConfigPanelProps) => {
             data-scrollbar="none"
           >
             <Tabs.List aria-label="配置文件选择" className={classes.tabsList}>
-              {configFiles.map((item, index) => (
-                <Tabs.Tab key={item.key} id={item.key}>
-                  {index > 0 ? <Tabs.Separator /> : null}
-                  <span className="whitespace-nowrap">{item.label}</span>
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-              ))}
+              {configFiles.map((item, index) => {
+                const tabErrors = errorCountByTab[item.key] ?? 0
+                return (
+                  <Tabs.Tab key={item.key} id={item.key}>
+                    {index > 0 ? <Tabs.Separator /> : null}
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span>{item.label}</span>
+                      {tabErrors > 0 ? (
+                        <span
+                          aria-label={`${tabErrors} 项校验错误`}
+                          className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-none text-white"
+                        >
+                          {tabErrors}
+                        </span>
+                      ) : null}
+                    </span>
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                )
+              })}
             </Tabs.List>
           </Tabs.ListContainer>
         </Tabs>
+
+        {hasValidationError ? (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="rounded-large border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger"
+          >
+            <div className="font-semibold">
+              存在 {validationEntries.length} 项配置校验错误，修复后方可保存：
+            </div>
+            <ul className="mt-1.5 list-disc space-y-1 pl-5">
+              {validationEntries.slice(0, 5).map(([path, message]) => {
+                const tabKey = path.split('.')[0] as ConfigFileKey
+                const tabLabel = tabLabelByKey[tabKey] || tabKey
+                return (
+                  <li key={path}>
+                    <button
+                      type="button"
+                      className="underline decoration-danger/50 underline-offset-2 hover:decoration-danger"
+                      onClick={() => handleTabChange(tabKey)}
+                    >
+                      [{tabLabel}] {path}
+                    </button>
+                    ：{message}
+                  </li>
+                )
+              })}
+              {validationEntries.length > 5 ? <li>还有 {validationEntries.length - 5} 项错误…</li> : null}
+            </ul>
+          </div>
+        ) : null}
 
         <div className="relative min-w-0 max-w-full">
           {actionControls}

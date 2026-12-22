@@ -129,4 +129,29 @@ describe('meme service', () => {
     expect(text).toContain('https://zhaoolee.com/ChineseBQB/v2fy/')
     expect(text).toContain('https://cst-cat.github.io/capoo-gallery/')
   })
+
+  it('并发冷缓存拉取同一 GitHub 图库时合并为单次请求', async () => {
+    let resolveFetch!: (value: unknown) => void
+    httpMock.fetchJson.mockImplementationOnce(() => new Promise(resolve => { resolveFetch = resolve }))
+
+    const category = {
+      id: 'daimao',
+      name: '呆猫',
+      aliases: ['呆猫'],
+      enabled: true,
+      sources: [{ type: 'github' as const, repo: 'u/concurrent', branch: 'main', paths: ['呆猫'], url: '' }]
+    }
+
+    const p1 = getRandomMemeImages(category, 2, 'group:1')
+    const p2 = getRandomMemeImages(category, 2, 'group:2')
+    resolveFetch({
+      truncated: false,
+      tree: [{ type: 'blob', path: '呆猫/01.gif' }, { type: 'blob', path: '呆猫/02.gif' }]
+    })
+
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1).toHaveLength(2)
+    expect(r2).toHaveLength(2)
+    expect(httpMock.fetchJson).toHaveBeenCalledTimes(1)
+  })
 })

@@ -50,6 +50,8 @@ type Bucket = {
   /** 窗口内每张图片的到达时间，按时间升序 */
   hits: number[]
   lastRemindAt: number
+  /** 当前冷却截止时间，防止 prune 提前把仍在冷却中的长文/图片桶清掉 */
+  cooldownUntil: number
 }
 
 export type AntispamMetric = {
@@ -58,9 +60,11 @@ export type AntispamMetric = {
 }
 
 const staleBucketLimit = 5000
+const autoPruneThrottleMs = 30_000
 
 export class AntispamTracker {
   private readonly buckets = new Map<string, Bucket>()
+  private nextAutoPruneAt = 0
 
   get size() {
     return this.buckets.size
@@ -73,9 +77,25 @@ export class AntispamTracker {
     const windowMs = Math.max(1, rule.windowSeconds) * 1000
     const cooldownMs = Math.max(0, rule.cooldownSeconds) * 1000
 
-    let bucket = this.buckets.get(key)
+    const hitText = rule.textThreshold > 0 && textCount >= rule.textThreshold
+    const existing = this.buckets.get(key)
+    // 普通短文本（无图且未触发长文）不必新建空桶，避免 5000 桶上限被闲聊占满
+    if (images === 0 && !hitText && !existing) {
+      return {
+        hit: false,
+        rule: null,
+        singleCount: 0,
+        burstCount: 0,
+        textCount,
+        windowCount: 0,
+        cooling: false,
+        fire: false
+      }
+    }
+
+    let bucket = existing
     if (!bucket) {
-      bucket = { hits: [], lastRemindAt: Number.NEGATIVE_INFINITY }
+      bucket = { hits: [], lastRemindAt: Number.NEGATIVE_INFINITY, cooldownUntil: Number.NEGATIVE_INFINITY }
       this.buckets.set(key, bucket)
     }
     const current = bucket
@@ -104,18 +124,24 @@ export class AntispamTracker {
     // 连发合并：QQ 多选发图有时会拆成多条单图消息（间隔 1 秒左右），按短间隔合并再比阈值
     const burstCount = burstMs > 0 ? countSince(now - burstMs) : images
 
-    const hitSingle = rule.mode !== 'window' && images >= Math.max(1, rule.threshold)
-    const hitBurst = rule.mode !== 'window' && burstMs > 0 && burstCount >= Math.max(1, rule.threshold)
-    const hitText = rule.textThreshold > 0 && textCount >= rule.textThreshold
-    const hitWindow = rule.mode !== 'single' && windowCount >= Math.max(1, rule.windowThreshold)
+    // 图片类规则只在当前消息包含图片时触发，避免冷却结束后普通文字消息被误判成刷图
+    const hitSingle = images > 0 && rule.mode !== 'window' && images >= Math.max(1, rule.threshold)
+    const hitBurst = images > 0 && rule.mode !== 'window' && burstMs > 0 && burstCount >= Math.max(1, rule.threshold)
+    const hitWindow = images > 0 && rule.mode !== 'single' && windowCount >= Math.max(1, rule.windowThreshold)
     const hitRule: AntispamVerdict['rule'] = hitSingle
       ? 'single'
       : hitBurst ? 'burst' : hitText ? 'text' : hitWindow ? 'window' : null
     const cooling = Boolean(hitRule) && now - bucket.lastRemindAt < cooldownMs
     const fire = Boolean(hitRule) && !cooling
 
-    if (fire) bucket.lastRemindAt = now
-    if (this.buckets.size > staleBucketLimit) this.prune(now, windowMs * 2)
+    if (fire) {
+      bucket.lastRemindAt = now
+      bucket.cooldownUntil = now + cooldownMs
+    }
+    if (this.buckets.size > staleBucketLimit && now >= this.nextAutoPruneAt) {
+      this.prune(now, Math.max(retentionMs, cooldownMs) * 2)
+      this.nextAutoPruneAt = this.buckets.size > staleBucketLimit ? now + autoPruneThrottleMs : 0
+    }
 
     return {
       hit: Boolean(hitRule),
@@ -129,9 +155,10 @@ export class AntispamTracker {
     }
   }
 
-  /** 丢掉长时间没有新图的人，避免群多时 Map 无限增长 */
+  /** 丢掉长时间没有新图且不在冷却期的人，避免群多时 Map 无限增长 */
   prune(now: number, maxAgeMs: number) {
     for (const [key, bucket] of this.buckets) {
+      if (bucket.cooldownUntil > now) continue
       const last = bucket.hits[bucket.hits.length - 1]
       if (last === undefined || now - last > maxAgeMs) this.buckets.delete(key)
     }
@@ -139,8 +166,12 @@ export class AntispamTracker {
 
   /** 测试用 */
   reset(key?: string) {
-    if (key === undefined) this.buckets.clear()
-    else this.buckets.delete(key)
+    if (key === undefined) {
+      this.buckets.clear()
+      this.nextAutoPruneAt = 0
+    } else {
+      this.buckets.delete(key)
+    }
   }
 }
 

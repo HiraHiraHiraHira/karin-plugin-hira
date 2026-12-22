@@ -25,9 +25,10 @@ export const helpMenu = [
     title: '点歌',
     items: [
       { title: '#点歌 <关键词>', description: '使用默认音乐源点歌。', icon: '♪' },
-      { title: '#网易点歌 / #QQ点歌 / #酷我点歌 / #酷狗点歌 <关键词>', description: '指定音乐源搜索。', icon: '源' },
+      { title: '#网易点歌 / #QQ点歌 / #酷我点歌 / #酷狗点歌 / #哔哩点歌 <关键词>', description: '指定音乐源搜索（哔哩播放支持直接贴 B站链接或 BV 号）。', icon: '源' },
       { title: '#多选点歌 <关键词>', description: '返回列表后发送序号选择，#下一页 翻页。', icon: '列' },
-      { title: '#歌词 / #语音 / 音乐 <B站链接>', description: '歌词、语音和 B站音乐链接。', icon: '声' },
+      { title: '#每日推荐 / #个性电台 / #我的收藏 / #来首歌', description: 'QQ 音乐个性化推荐与随机放歌（需配置 QQ Cookie）。', icon: '推' },
+      { title: '#歌词 / #语音 / #高清语音 / #下载音乐 / 音乐 <B站链接>', description: '歌词、语音、下载音乐（均支持可选序号或引用卡片）与 B站音频提取。', icon: '声' },
       { title: '#提交音乐ck <源> <cookie>', description: '提交音乐 Cookie；#点歌ck检查 查看状态。', icon: 'CK' }
     ]
   },
@@ -52,7 +53,7 @@ export const helpMenu = [
       { title: '#cat / #买家秀 / #累了', description: '轻量娱乐命令（#cat 为真实猫图），多图以合并聊天记录展示。', icon: '玩' },
       { title: '#随机猫猫 / #随机呆猫 / #随机耄耋 等 [张数]', description: '随机表情包（含猫猫/呆猫/耄耋/海豹/狗狗/鸟鸟/动物/卡通/二次元/抽象/Doro/奶龙/咖波/Chiikawa/龙图），默认 10 张。', icon: '图' },
       { title: '#搜表情 <关键词> [张数] / #表情包图源', description: '按中文关键词检索表情包，或查看在线图包源网站直达链接。', icon: '搜' },
-      { title: '#医药查询 [关键词]', description: '常用查询命令；不带关键词返回最新条目。', icon: '?' },
+      { title: '#医药查询 [关键词]', description: '医药百科查询；不带关键词返回用法说明。', icon: '?' },
       { title: '#推荐软件 [关键词]', description: '不带关键词返回全部推荐和下载地址。', icon: '软' },
       { title: '翻中/翻英/翻日 <文本>', description: '文本翻译，目标语言后可以不加空格（翻中hello）。', icon: '译' },
       { title: '#总结一下 <链接>', description: '网页总结，需要先启用并配置 API Key；配置域名的链接会自动总结。', icon: 'AI' }

@@ -10,8 +10,8 @@ const AppConfigPage = ({ renderers }: ConfigPageProps) => {
         <>
           {renderSwitch(['app', 'enabled'], '启用插件', '关闭后 Hira 不再响应自身功能命令。')}
           {renderTextField(['app', 'replyPrefix'], '回复前缀', '普通命令回复使用；多平台解析结果不会额外追加该前缀。')}
-          {renderTextField(['app', 'helpCommand'], '帮助命令', '用于展示 Hira 帮助面板。')}
-          {renderTextField(['app', 'statusCommand'], '状态命令', '用于查看 Hira 运行状态。')}
+          {renderTextField(['app', 'helpCommand'], '帮助命令', '用于展示 Hira 帮助面板（修改命令名需重启生效）。')}
+          {renderTextField(['app', 'statusCommand'], '状态命令', '用于查看 Hira 运行状态（修改命令名需重启生效）。')}
         </>
       ))}
       {renderSubSection('更新推送', (

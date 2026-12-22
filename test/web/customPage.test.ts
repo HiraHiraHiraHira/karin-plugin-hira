@@ -8,27 +8,19 @@ import { webConfig } from '@/web.config'
 import { configFiles } from '../../web/src/components/common/config-panel/options'
 
 describe('Hira custom config page', () => {
-  const readWebSource = () => {
-    const sourceRoot = path.join(process.cwd(), 'web', 'src')
-    const files: string[] = []
-    const walk = (dir: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const fullPath = path.join(dir, entry.name)
-        if (entry.isDirectory()) {
-          walk(fullPath)
-          continue
-        }
-        if (/\.(ts|tsx)$/.test(entry.name)) files.push(fs.readFileSync(fullPath, 'utf8'))
-      }
-    }
-
-    walk(sourceRoot)
-    return files.join('\n')
+  const readPageSource = () => {
+    const pagesRoot = path.join(process.cwd(), 'web', 'src', 'components', 'common', 'config-panel', 'pages')
+    return fs.readdirSync(pagesRoot)
+      .filter((name) => name.endsWith('ConfigPage.tsx'))
+      .map((name) => fs.readFileSync(path.join(pagesRoot, name), 'utf8'))
+      .join('\n')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '')
   }
 
-  const pathPattern = (fieldPath: string) => {
+  const renderedFieldPattern = (fieldPath: string) => {
     const parts = fieldPath.split('.').map((part) => `'${part}'`).join('\\s*,\\s*')
-    return new RegExp(`\\[\\s*${parts}\\s*\\]`)
+    return new RegExp(`render(?:Switch|TextField|SelectField|ListField)\\(\\s*\\[\\s*${parts}\\s*\\]`)
   }
 
   it('exposes a KKK-style custom Karin config page', () => {
@@ -71,87 +63,29 @@ describe('Hira custom config page', () => {
     expect(configFiles.map((item) => item.key).sort()).toEqual(Object.keys(defaultConfig).sort())
   })
 
-  it('exposes every default config field in the custom page', () => {
-    const source = readWebSource()
-    const requiredPaths = [
-      'app.enabled',
-      'app.helpCommand',
-      'app.replyPrefix',
-      'app.statusCommand',
-      'music.enabled',
-      'music.defaultSource',
-      'music.listModeDefault',
-      'music.pageSize',
-      'music.sessionTtlSeconds',
-      'music.voiceEnabled',
-      'music.highQuality',
-      'music.cookies.netease',
-      'music.cookies.qq',
-      'music.cookies.kuwo',
-      'music.cookies.kugou',
-      'music.cookies.bilibili',
-      'music.api.neteaseBaseUrl',
-      'music.api.qqTempApi',
-      'resolver.enabled',
-      'resolver.kkkCompat',
-      'resolver.commentsEnabled',
-      'resolver.maxVideoDurationSeconds',
-      'resolver.platforms.bilibili',
-      'resolver.platforms.douyin',
-      'resolver.platforms.kuaishou',
-      'resolver.platforms.weibo',
-      'resolver.platforms.tieba',
-      'resolver.platforms.xiaoheihe',
-      'resolver.platforms.xiaohongshu',
-      'resolver.platforms.general',
-      'resolver.sending.contentForwardEnabled',
-      'resolver.sending.videoFailureFallbackEnabled',
-      'resolver.media.dedupeImages',
-      'resolver.media.filterLowQualityImages',
-      'resolver.media.inlinePreviewCover',
-      'resolver.diagnostics.stageLogsEnabled',
-      'resolver.diagnostics.verboseLogsEnabled',
-      'resolver.bilibili.maxVideoDurationSeconds',
-      'resolver.bilibili.quality',
-      'resolver.bilibili.codec',
-      'resolver.douyin.maxVideoDurationSeconds',
-      'resolver.douyin.quality',
-      'resolver.proxy',
-      'resolver.cookies.weibo',
-      'resolver.cookies.xiaoheihe',
-      'resolver.cookies.douyin',
-      'resolver.cookies.xiaohongshu',
-      'resolver.cookies.bilibili',
-      'resolver.generalApis',
-      'runtime.tempRoot',
-      'runtime.cleanupEnabled',
-      'runtime.cleanupMaxAgeMinutes',
-      'runtime.ffmpegPath',
-      'runtime.downloadTimeoutSeconds',
-      'runtime.maxVideoFileSizeBytes',
-      'runtime.maxAudioFileSizeBytes',
-      'runtime.maxPreviewCoverBytes',
-      'runtime.maxTempBytes',
-      'light.enabled',
-      'light.catApis',
-      'light.buyerShowApis',
-      'light.tiredApis',
-      'light.medicineApi',
-      'light.softwareApi',
-      'meme.enabled',
-      'meme.defaultCount',
-      'meme.maxCount',
-      'meme.cooldownSeconds',
-      'meme.cacheTtlHours',
-      'meme.githubCdnBase',
-      'translate.tencentApi',
-      'translate.timeoutSeconds',
-      'antispam.selfIds',
-      'ai.maxInputChars'
-    ]
-
-    for (const fieldPath of requiredPaths) {
-      expect(source).toMatch(pathPattern(fieldPath))
+  it('exposes every default config field in the custom page (except explicitly YAML-managed lists)', () => {
+    const source = readPageSource()
+    // 复杂对象列表在 MemeConfigPage 显式说明由 meme.yaml 管理
+    const yamlManagedPaths = new Set([
+      'meme.categories',
+      'meme.searchSources',
+      'meme.sites'
+    ])
+    const collectLeafPaths = (node: unknown, prefix = ''): string[] => {
+      if (!node || typeof node !== 'object' || Array.isArray(node)) {
+        return prefix ? [prefix] : []
+      }
+      return Object.entries(node as Record<string, unknown>).flatMap(([key, value]) => {
+        const nextPath = prefix ? `${prefix}.${key}` : key
+        if (yamlManagedPaths.has(nextPath)) return []
+        return collectLeafPaths(value, nextPath)
+      })
     }
+
+    const requiredPaths = collectLeafPaths(defaultConfig)
+    expect(requiredPaths.length).toBeGreaterThan(100)
+
+    const missing = requiredPaths.filter((fieldPath) => !renderedFieldPattern(fieldPath).test(source))
+    expect(missing).toEqual([])
   })
 })

@@ -31,10 +31,10 @@ import {
   clearUpdateNoticeState,
   isScheduledCheckDue,
   lockNotifiedVersion,
-  readUpdateNoticeMessageId,
+  readUpdateNoticeMessageIds,
   recordLastCheckAt,
   shouldNotifyForLockedVersion,
-  storeUpdateNoticeMessageId
+  storeUpdateNoticeMessageIds
 } from './state'
 
 type ReplyPayload = Parameters<Message['reply']>[0]
@@ -141,7 +141,14 @@ const updateByGit = async (update: Extract<GitUpdateResult, { status: 'yes' }>, 
   await restart(e.selfId, e.contact, msgResult?.messageId)
 }
 
+let updateInFlight = false
+
 export const handleHiraUpdate = async (e: Message) => {
+  if (updateInFlight) {
+    await replyUpdateText(e, `${Root.pluginName} 正在执行更新，请稍候，无需重复触发。`, { reply: true })
+    return
+  }
+  updateInFlight = true
   try {
     const update = await checkAvailableUpdate()
     if (update.status === 'error') {
@@ -226,6 +233,8 @@ export const handleHiraUpdate = async (e: Message) => {
     await restart(e.selfId, e.contact, msgResult?.messageId)
   } catch (error) {
     await replyUpdateText(e, `${Root.pluginName} 更新失败: ${errorMessage(error)}`)
+  } finally {
+    updateInFlight = false
   }
 }
 
@@ -359,7 +368,7 @@ export const checkAndNotifyUpdate = async (options?: { scheduled?: boolean }) =>
   if (masterToBot.size === 0 && groupToBot.size === 0) return true
 
   const message = await updateReminderCardMessage(update)
-  let storedMsgId: string | undefined
+  const storedMsgIds: string[] = []
   let sentCount = 0
 
   for (const master of masters) {
@@ -369,7 +378,7 @@ export const checkAndNotifyUpdate = async (options?: { scheduled?: boolean }) =>
     try {
       const result = await karin.sendMaster(bot.account.selfId, master, message)
       sentCount += 1
-      if (!storedMsgId && result?.messageId) storedMsgId = result.messageId
+      if (result?.messageId) storedMsgIds.push(result.messageId)
     } catch (error) {
       logger.warn(`[Hira-更新] 推送主人 ${master} 失败：${errorMessage(error)}`)
     }
@@ -380,8 +389,9 @@ export const checkAndNotifyUpdate = async (options?: { scheduled?: boolean }) =>
     if (!bot) continue
 
     try {
-      await karin.sendMsg(bot.account.selfId, karin.contactGroup(groupId), message)
+      const result = await karin.sendMsg(bot.account.selfId, karin.contactGroup(groupId), message)
       sentCount += 1
+      if (result?.messageId) storedMsgIds.push(result.messageId)
     } catch (error) {
       logger.warn(`[Hira-更新] 推送群 ${groupId} 失败：${errorMessage(error)}`)
     }
@@ -390,11 +400,17 @@ export const checkAndNotifyUpdate = async (options?: { scheduled?: boolean }) =>
   if (sentCount > 0) {
     await lockNotifiedVersion(update.remote)
   }
-  if (storedMsgId) {
-    await storeUpdateNoticeMessageId(storedMsgId)
+  if (storedMsgIds.length > 0) {
+    await storeUpdateNoticeMessageIds(storedMsgIds)
   }
 
   return true
+}
+
+const isUpdateReplyTrigger = (raw: string | undefined) => {
+  const text = String(raw ?? '').trim()
+  if (!text) return false
+  return /^#?(?:(?:确认|立即|立刻|马上)?(?:更新|update)(?:吧|呗|一下)?|(?:hira|hi)\s*更新)[!！。.\s]*$/i.test(text)
 }
 
 export const handleHiraUpdateReply = async (e: Message, next?: HookNext) => {
@@ -402,10 +418,11 @@ export const handleHiraUpdateReply = async (e: Message, next?: HookNext) => {
     await next?.()
     return
   }
-  if (e.msg.includes('更新')) {
-    const msgId = await readUpdateNoticeMessageId()
-    if (msgId && e.replyId === msgId) {
+  if (e.replyId && isUpdateReplyTrigger(e.msg)) {
+    const msgIds = await readUpdateNoticeMessageIds()
+    if (msgIds.includes(String(e.replyId).trim())) {
       await handleHiraUpdate(e)
+      return
     }
   }
   await next?.()

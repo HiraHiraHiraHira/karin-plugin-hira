@@ -7,13 +7,13 @@
 ## 0. 前置检查与备份
 
 - 环境要求：Node >= 20（见 `package.json` `engines.node`）、Karin >= 1.14。
-- 下文 `$KARIN` 表示 Karin 项目根目录。插件配置存放在 `$KARIN/config/`，不在插件目录内。
+- 下文 `$KARIN` 表示 Karin 项目根目录。插件配置存放在 `$KARIN/@karinjs/karin-plugin-hira/config/`，不在插件源码目录内。
 
 ```bash
 node -v && pnpm -v
 ls -d "$KARIN/node_modules/karin-plugin-hira" 2>/dev/null && \
   test ! -d "$KARIN/node_modules/karin-plugin-hira/.git" && echo "CONFIRMED: tarball install"
-cp -a "$KARIN/config" "$KARIN/config.bak.$(date +%Y%m%d%H%M%S)"
+cp -a "$KARIN/@karinjs/karin-plugin-hira/config" "$KARIN/@karinjs/karin-plugin-hira/config.bak.$(date +%Y%m%d%H%M%S)"
 ```
 
 ## 1. 移除 tarball 并克隆到 `plugins/`
@@ -53,7 +53,7 @@ test -f lib/index.js && test -f lib/apps/update.js && test -f resources/web/inde
 cd "$KARIN"
 rm -rf plugins/karin-plugin-hira
 pnpm add karin-plugin-hira@<旧版本>
-cp -a config.bak.<时间戳>/. config/
+cp -a "$KARIN/@karinjs/karin-plugin-hira/config.bak.<时间戳>/." "$KARIN/@karinjs/karin-plugin-hira/config/"
 # 重启 Karin（回到 tarball 后 npm 404 日志会恢复，属预期）
 ```
 

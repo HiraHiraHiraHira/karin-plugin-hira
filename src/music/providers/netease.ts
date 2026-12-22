@@ -139,9 +139,9 @@ export class NeteaseProvider implements MusicProvider {
 
     if (fallbackUrl) {
       // 会员/版权歌的 outer/url 会跳到 404 页面。但平台 ID 卡（type=163）根本不需要直链，
-      // 所以这里不报错，照旧交出去，只记一条日志，方便排查「卡片能出、点开播不了」。
+      // 所以这里不报错，标记 cardOnly 交出去：卡片照发，#下载音乐 / #语音 直接拦截，避免下载 404 HTML 页。
       logger.warn(`[Hira-网易云] 直链校验未通过，仅平台卡片可用 曲目=${item.title} id=${item.id}`)
-      return { item, audioUrl: fallbackUrl }
+      return { item, audioUrl: fallbackUrl, cardOnly: true }
     }
 
     const url = `${this.baseUrl}/song/url/v1?id=${encodeURIComponent(item.id)}&level=${this.level}`

@@ -504,11 +504,30 @@ export const resolveDouyin = async (
   cookie: string,
   generalApis: string[]
 ): Promise<ResolverResult> => {
+  const isShortLink = matchesHost(hostnameOf(url), 'v.douyin.com')
   let finalUrl = url
   try {
     finalUrl = await expandShortUrl(url)
   } catch {
+    if (isShortLink) {
+      logResolverStage({ platform: 'douyin', stage: 'prepare', ok: false, reason: 'short url expand failed', url })
+      return failure('抖音短链展开失败，请稍后重试')
+    }
     finalUrl = url
+  }
+
+  const finalHost = hostnameOf(finalUrl)
+  const trustedDouyinHost = matchesHost(finalHost, ['douyin.com', 'iesdouyin.com', 'amemv.com'])
+    && !matchesHost(finalHost, 'v.douyin.com')
+  if (!trustedDouyinHost) {
+    logResolverStage({
+      platform: 'douyin',
+      stage: 'match',
+      ok: false,
+      reason: 'unexpected redirect host',
+      url: finalUrl
+    })
+    return failure('抖音短链跳转到了非抖音域名')
   }
 
   // detail 与 SSR 两条路径共用同一份归一化参数,避免 SSR 绕过时长上限与画质配置
@@ -562,7 +581,7 @@ export const resolveDouyin = async (
     }
   }
 
-  // SSR 免 Cookie 兜底:抓分享页 HTML 内嵌快照,能解出媒体直接返回
+  // SSR 免 Cookie 兜底: 抓分享页 HTML 内嵌快照，能解出媒体直接返回
   try {
     const html = await fetchResolverText(finalUrl, { maxBytes: 3_000_000, headers: ssrHeaders })
     const ssr = normalizeDouyinSsrHtml(finalUrl, html, normalizeOptions)

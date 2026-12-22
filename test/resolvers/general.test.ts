@@ -163,6 +163,43 @@ describe('normalizeGeneralApiResponse', () => {
       ok: false
     })
   })
+
+  it('strips non-HTTP media, cover, and avatar strings to block local file reads', () => {
+    expect(normalizeGeneralApiResponse('测试', {
+      data: {
+        title: '恶意接口响应',
+        avatar: 'file:///etc/passwd',
+        cover: '/etc/shadow',
+        images: ['file:///etc/hosts', 'javascript:alert(1)'],
+        url: '/etc/passwd'
+      }
+    })).toMatchObject({
+      platform: 'general',
+      ok: false,
+      reason: 'no media found'
+    })
+
+    const mixed = normalizeGeneralApiResponse('测试', {
+      data: {
+        title: '混合响应',
+        avatar: 'file:///etc/passwd',
+        cover: 'file:///etc/hosts',
+        images: ['/etc/passwd', 'https://img.example.test/ok.jpg'],
+        url: ['file:///tmp/secret.mp4', 'https://cdn.example.test/ok.mp4']
+      }
+    })
+    expect('ok' in mixed).toBe(false)
+    expect(mixed).toMatchObject({
+      images: ['https://img.example.test/ok.jpg'],
+      videos: [{ url: 'https://cdn.example.test/ok.mp4' }],
+      extras: {
+        coverUrl: 'https://img.example.test/ok.jpg'
+      }
+    })
+    if (!('ok' in mixed)) {
+      expect(mixed.extras?.authorAvatar).toBeUndefined()
+    }
+  })
 })
 
 describe('resolveGeneral', () => {

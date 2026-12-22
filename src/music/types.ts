@@ -56,6 +56,7 @@ export type MusicBilibiliLinkCommand = {
 
 export type MusicDownloadCommand = {
   type: 'download'
+  index?: number
 }
 
 /** QQ 音乐个性化歌单(每日推荐/个性电台/收藏/随机),需要配置 QQ Cookie. */
@@ -94,6 +95,10 @@ export type MusicPlayable = {
   audioUrl: string
   quality?: string
   expiresAt?: number
+  /** 为 true 时音频地址来自不受信任的用户输入（如引用 JSON 卡片），下载和重定向都必须校验公网地址，且不可直接透传给协议端拉取。 */
+  validatePublic?: boolean
+  /** 为 true 时说明直链校验未通过（如会员/无版权歌），仅适合发送平台卡片，不可用于文件下载或语音转码。 */
+  cardOnly?: boolean
 }
 
 export type MusicProvider = {

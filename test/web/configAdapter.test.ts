@@ -50,4 +50,22 @@ describe('web config adapter', () => {
     expect(merged.resolver.bilibili.maxVideoDurationSeconds).toBe(defaultConfig.resolver.bilibili.maxVideoDurationSeconds)
     expect(merged.app).toEqual(defaultConfig.app)
   })
+
+  it('ignores prototype-pollution keys in unflattenConfig and mergeConfigPatch', () => {
+    const unflattened = unflattenConfig({
+      '__proto__.polluted': true,
+      'constructor.prototype.polluted': true,
+      'prototype.polluted': true,
+      'app.enabled': false
+    })
+    expect(unflattened).toEqual({ app: { enabled: false } })
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+
+    const merged = mergeConfigPatch(defaultConfig, {
+      '__proto__.isMaster': true,
+      'app.replyPrefix': 'safe'
+    })
+    expect(merged.app.replyPrefix).toBe('safe')
+    expect(({} as Record<string, unknown>).isMaster).toBeUndefined()
+  })
 })

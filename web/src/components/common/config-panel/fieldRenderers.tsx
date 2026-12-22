@@ -76,9 +76,98 @@ const ListTextArea = ({ name, values, disabled, placeholder, hasError, onChangeV
   )
 }
 
+interface NumberInputFieldProps {
+  name: string
+  label: string
+  help: ReactNode
+  error?: string
+  disabled: boolean
+  displayValue: string
+  placeholder: string
+  min?: number
+  max?: number
+  step?: number
+  pattern?: string
+  parse: (value: string) => unknown
+  onCommit: (value: unknown) => void
+}
+
+const NumberInputField = ({
+  name,
+  label,
+  help,
+  error,
+  disabled,
+  displayValue,
+  placeholder,
+  min,
+  max,
+  step,
+  pattern,
+  parse,
+  onCommit
+}: NumberInputFieldProps) => {
+  const [draft, setDraft] = useState(displayValue)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(displayValue)
+  }, [displayValue, focused])
+
+  const commitDraft = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      // 清空后失焦不悄悄改写原值，恢复为当前已生效展示值
+      setDraft(displayValue)
+      return
+    }
+    const numeric = Number(trimmed)
+    if (!Number.isFinite(numeric)) {
+      setDraft(displayValue)
+      return
+    }
+    onCommit(parse(trimmed))
+    setDraft(String(numeric))
+  }
+
+  return (
+    <TextField
+      fullWidth
+      isInvalid={Boolean(error)}
+      isDisabled={disabled}
+      name={name}
+      type="number"
+      value={draft}
+      onChange={(nextValue) => {
+        setDraft(nextValue)
+        if (nextValue.trim() === '' || nextValue.endsWith('.') || nextValue === '-') return
+        if (!Number.isFinite(Number(nextValue))) return
+        onCommit(parse(nextValue))
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={() => {
+        setFocused(false)
+        commitDraft(draft)
+      }}
+    >
+      <Label className="font-semibold">{label}</Label>
+      <Input
+        max={max}
+        min={min}
+        pattern={pattern}
+        placeholder={placeholder}
+        step={step}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commitDraft(draft)
+        }}
+      />
+      {error ? <FieldError>{error}</FieldError> : <Description>{help}</Description>}
+    </TextField>
+  )
+}
+
 export const createConfigFieldRenderers = ({
   config,
-  device,
   classes,
   validationErrors,
   updateConfigValue
@@ -112,23 +201,42 @@ export const createConfigFieldRenderers = ({
       ? (type === 'number' ? options?.fallback ?? 0 : '')
       : (options?.format ? options.format(storedValue) : storedValue)
     const value = String(displayValue)
-    const error = validationErrors[toPathKey(path)]
+    const pathKey = toPathKey(path)
+    const error = validationErrors[pathKey]
     const disabled = options?.disabled ?? false
+
+    if (type === 'number') {
+      const parse = options?.parse ?? ((nextValue: string) => toNumber(nextValue, options?.fallback ?? 0))
+      return (
+        <NumberInputField
+          key={pathKey}
+          name={pathKey}
+          label={label}
+          help={help}
+          error={error}
+          disabled={disabled}
+          displayValue={value}
+          placeholder={options?.placeholder || label}
+          min={options?.min}
+          max={options?.max}
+          step={options?.step}
+          pattern={options?.pattern}
+          parse={parse}
+          onCommit={(parsedValue) => updateConfigValue(path, parsedValue)}
+        />
+      )
+    }
 
     return (
       <TextField
         fullWidth
         isInvalid={Boolean(error)}
         isDisabled={disabled}
-        name={path.join('.')}
+        name={pathKey}
         type={type}
         value={value}
         onChange={(nextValue) => {
-          const parsedValue = options?.parse
-            ? options.parse(nextValue)
-            : type === 'number'
-              ? toNumber(nextValue, options?.fallback ?? 0)
-              : nextValue
+          const parsedValue = options?.parse ? options.parse(nextValue) : nextValue
           updateConfigValue(path, parsedValue)
         }}
       >
@@ -177,15 +285,18 @@ export const createConfigFieldRenderers = ({
     parser: (value: string) => unknown = (value) => value,
     disabled = false
   ) => {
+    const pathKey = toPathKey(path)
     const value = String(getValue(config, path, options[0]?.value || ''))
     const disabledKeys = options.filter((item) => item.disabled).map((item) => item.value)
+    const error = validationErrors[pathKey]
 
     return (
       <Select
         disabledKeys={disabledKeys}
         fullWidth
+        isInvalid={Boolean(error)}
         isDisabled={disabled}
-        name={path.join('.')}
+        name={pathKey}
         placeholder={label}
         value={value}
         variant="secondary"
@@ -199,7 +310,7 @@ export const createConfigFieldRenderers = ({
           <Select.Value />
           <Select.Indicator />
         </Select.Trigger>
-        {renderHelp(help)}
+        {error ? <FieldError>{error}</FieldError> : renderHelp(help)}
         <Select.Popover>
           <ListBox>
             {options.map((item) => (
@@ -223,7 +334,7 @@ export const createConfigFieldRenderers = ({
     renderSelectField,
     renderListField,
     renderPageHeader: (title, description) => (
-      <div className={`mb-6 ${device === 'mobile' ? 'pr-36' : ''}`} data-config-section>
+      <div className="mb-6 pr-36" data-config-section>
         <h2 className="text-2xl font-bold">{title}</h2>
         <div className="mt-2.5">
           <Description>{description}</Description>

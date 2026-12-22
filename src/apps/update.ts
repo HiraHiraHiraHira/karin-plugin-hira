@@ -19,6 +19,7 @@ export {
 export const updateReg = createConfiguredCommandRegExp('#Hira更新', ['hira\\s*更新', 'hi\\s*更新'])
 
 export const hiraUpdateHook = hooks.message.friend(handleHiraUpdateReply, { priority: 100 })
+export const hiraUpdateGroupHook = hooks.message.group(handleHiraUpdateReply, { priority: 100 })
 
 export const hiraUpdateCommand = karin.command(updateReg, guardHiraHandler({
   permission: 'master'

@@ -3,7 +3,7 @@ import { compactText, escapeHtml, type MusicListCardItem, type MusicListCardOpti
 const safeCoverUrl = (url: string | undefined) => {
   const trimmed = url?.trim()
   if (!trimmed) return undefined
-  return /^(?:https?:\/\/|data:image\/|file:\/\/)/i.test(trimmed) ? trimmed : undefined
+  return /^(?:https?:\/\/|data:image\/)/i.test(trimmed) ? trimmed : undefined
 }
 
 const formatTtlNote = (ttlSeconds?: number) => {

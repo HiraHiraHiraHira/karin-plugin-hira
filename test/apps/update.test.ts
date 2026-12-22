@@ -347,7 +347,7 @@ describe('update command', () => {
     expect(text).not.toContain('最新版本：remote456')
   })
 
-  it('runs update from a friend reply to the stored update reminder', async () => {
+  it('runs update from a friend reply to the stored update reminder without falling through to next()', async () => {
     karinMocks.dbGet.mockResolvedValue('notice-1')
     karinMocks.checkPkgUpdate.mockResolvedValue({ status: 'yes', local: '0.1.0', remote: '0.2.0' })
     karinMocks.updatePkg.mockResolvedValue({ status: 'ok', data: 'ok', local: '0.1.0', remote: '0.2.0' })
@@ -360,7 +360,70 @@ describe('update command', () => {
     await handleHiraUpdateReply(e, next)
 
     expect(karinMocks.updatePkg).toHaveBeenCalledWith('karin-plugin-hira')
-    expect(next).toHaveBeenCalled()
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('tracks multiple notice messageIds across masters and groups and guards concurrent updates with a mutex', async () => {
+    const getFriendList = vi.fn(async () => [{ userId: 'owner-1' }, { userId: 'owner-2' }])
+    const getGroupList = vi.fn(async () => [{ groupId: '10001' }])
+    karinMocks.master.mockReturnValue(['owner-1', 'owner-2'])
+    karinMocks.checkPkgUpdate.mockResolvedValue({ status: 'yes', local: '0.1.0', remote: '0.2.0' })
+    karinMocks.getAllBotList.mockReturnValue([
+      { bot: { account: { selfId: 'bot-1', name: 'bot' }, getFriendList, getGroupList } }
+    ])
+    karinMocks.sendMaster
+      .mockResolvedValueOnce({ messageId: 'master-1-msg' })
+      .mockResolvedValueOnce({ messageId: 'master-2-msg' })
+    karinMocks.sendMsg.mockResolvedValueOnce({ messageId: 'group-1-msg' })
+    const { checkAndNotifyUpdate, handleHiraUpdate, handleHiraUpdateReply } = await importUpdate()
+    const { defaultConfig: activeDefaults } = await import('@/config/defaults')
+    activeDefaults.app.updateNotify.groupIds = '10001'
+
+    await checkAndNotifyUpdate()
+    expect(karinMocks.dbSet).toHaveBeenCalledWith(
+      'hira:update:msgId',
+      JSON.stringify(['master-1-msg', 'master-2-msg', 'group-1-msg'])
+    )
+
+    // 回复第二位主人或群通知的消息 ID 都能命中更新
+    karinMocks.dbGet.mockResolvedValue(JSON.stringify(['master-1-msg', 'master-2-msg', 'group-1-msg']))
+    let finishUpdate!: (v: unknown) => void
+    karinMocks.updatePkg.mockImplementationOnce(() => new Promise(resolve => { finishUpdate = resolve }))
+    const e1 = createMessage()
+    e1.msg = '更新'
+    e1.replyId = 'group-1-msg'
+    const e2 = createMessage()
+    const next = vi.fn()
+
+    const firstRun = handleHiraUpdateReply(e1, next)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await handleHiraUpdate(e2)
+    expect(e2.reply).toHaveBeenCalledWith(expect.stringContaining('正在执行更新'), { reply: true })
+
+    finishUpdate({ status: 'ok', data: 'ok', local: '0.1.0', remote: '0.2.0' })
+    await firstRun
+    expect(karinMocks.updatePkg).toHaveBeenCalledTimes(1)
+    expect(next).not.toHaveBeenCalled()
+    activeDefaults.app.updateNotify.groupIds = ''
+  })
+
+  it('ignores negative group replies containing 更新 and handles numeric notice messageIds safely', async () => {
+    const { handleHiraUpdateReply } = await importUpdate()
+    const { storeUpdateNoticeMessageIds } = await import('@/update/state')
+
+    await storeUpdateNoticeMessageIds([12345 as unknown as string, 'notice-str'])
+    expect(karinMocks.dbSet).toHaveBeenCalledWith('hira:update:msgId', JSON.stringify(['12345', 'notice-str']))
+
+    karinMocks.dbGet.mockResolvedValue(JSON.stringify(['12345', 'notice-str']))
+    const negative = createMessage()
+    negative.msg = '先别更新，等等看'
+    negative.replyId = '12345'
+    const next = vi.fn()
+
+    await handleHiraUpdateReply(negative, next)
+
+    expect(karinMocks.updatePkg).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
   })
 
   it('never queries npm for a tarball install that is not declared in the host package.json', async () => {

@@ -37,7 +37,17 @@ const isBlockedIpv4 = (address: string) => {
 }
 
 const expandIpv6 = (address: string) => {
-  const clean = address.toLowerCase().split('%')[0]
+  let clean = address.toLowerCase().split('%')[0]
+  // 兼容点分 IPv4 尾部写法（如 DNS 返回 ::ffff:127.0.0.1 或 ::ffff:93.184.216.34）
+  const lastColon = clean.lastIndexOf(':')
+  if (lastColon !== -1 && clean.includes('.')) {
+    const ipv4Tail = clean.slice(lastColon + 1)
+    if (!net.isIPv4(ipv4Tail)) return undefined
+    const octets = ipv4Tail.split('.').map(Number)
+    const high = ((octets[0] << 8) | octets[1]).toString(16)
+    const low = ((octets[2] << 8) | octets[3]).toString(16)
+    clean = `${clean.slice(0, lastColon + 1)}${high}:${low}`
+  }
   const halves = clean.split('::')
   if (halves.length > 2) return undefined
   const head = halves[0] ? halves[0].split(':').filter(Boolean) : []
@@ -59,15 +69,26 @@ const isBlockedIpv6 = (address: string) => {
   if ((first & 0xffc0) === 0xfe80) return true // link-local fe80::/10
   if ((first & 0xffc0) === 0xfec0) return true // deprecated site-local fec0::/10
   if ((first & 0xff00) === 0xff00) return true // multicast ff00::/8
-  if (parts[0] === 0x2001 && parts[1] === 0x0db8) return true // documentation range
+  if (parts[0] === 0x2001 && parts[1] === 0x0db8) return true // documentation range 2001:db8::/32
+  if (parts[0] === 0x3fff && (parts[1] & 0xf000) === 0) return true // documentation range 3fff::/20 (RFC 9637)
+  if (parts[0] === 0x0100 && parts[1] === 0 && parts[2] === 0 && parts[3] === 0) return true // discard-only 100::/64
+  if (parts[0] === 0x2001 && parts[1] === 0x0002 && parts[2] === 0) return true // benchmarking 2001:2::/48
+  if (parts[0] === 0x2001 && ((parts[1] & 0xfff0) === 0x0010 || (parts[1] & 0xfff0) === 0x0020)) return true // ORCHID / ORCHIDv2
 
-  // IPv4-mapped (::ffff:a.b.c.d) 和 IPv4-compatible (::a.b.c.d)
+  // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d), IPv4-translated (::ffff:0:a.b.c.d)
   const zero5 = parts.slice(0, 5).every(part => part === 0)
   if (zero5 && (parts[5] === 0xffff || parts[5] === 0)) {
     const ipv4 = `${parts[6] >> 8}.${parts[6] & 0xff}.${parts[7] >> 8}.${parts[7] & 0xff}`
     return isBlockedIpv4(ipv4)
   }
-  // NAT64 well-known prefix (64:ff9b::/96)
+  if (parts.slice(0, 4).every(part => part === 0) && parts[4] === 0xffff && parts[5] === 0) {
+    const ipv4 = `${parts[6] >> 8}.${parts[6] & 0xff}.${parts[7] >> 8}.${parts[7] & 0xff}`
+    return isBlockedIpv4(ipv4)
+  }
+  // Teredo (2001:0000::/32) 可隧道封装任意 IPv4 地址，统一拦截
+  if (parts[0] === 0x2001 && parts[1] === 0x0000) return true
+  // NAT64 well-known prefix (64:ff9b::/96) 与 local-use prefix (64:ff9b:1::/48)
+  if (parts[0] === 0x0064 && parts[1] === 0xff9b && parts[2] === 0x0001) return true
   if (parts[0] === 0x0064 && parts[1] === 0xff9b && parts.slice(2, 6).every(part => part === 0)) {
     const ipv4 = `${parts[6] >> 8}.${parts[6] & 0xff}.${parts[7] >> 8}.${parts[7] & 0xff}`
     return isBlockedIpv4(ipv4)
@@ -99,7 +120,7 @@ const validateHostname = (hostname: string) => {
   ) throw new Error('网页地址指向受限主机')
 }
 
-export const validatePublicUrl = async (input: string) => {
+export const validatePublicUrl = async (input: string, options?: { skipDns?: boolean }) => {
   let url: URL
   try {
     url = new URL(input)
@@ -114,7 +135,7 @@ export const validatePublicUrl = async (input: string) => {
 
   if (net.isIP(hostname) !== 0) {
     if (isBlockedAddress(hostname)) throw new Error('网页地址指向受限地址')
-  } else {
+  } else if (!options?.skipDns) {
     let records: Array<{ address: string }>
     try {
       records = await dns.lookup(hostname, { all: true, verbatim: true })
@@ -154,13 +175,19 @@ export const fetchPublicPageText = async (input: string) => {
       })
       if (isRedirect(response.status)) {
         const location = response.headers.get('location')
+        await response.body?.cancel().catch(() => undefined)
         if (!location) throw new Error(`网页重定向缺少目标地址（HTTP ${response.status}）`)
         current = (await validatePublicUrl(new URL(location, current).toString())).toString()
-        await response.body?.cancel()
         continue
       }
-      if (!response.ok) throw new Error(`网页请求失败：HTTP ${response.status}`)
-      if (!isAllowedPageContent(response)) throw new Error('目标地址不是可总结的文本网页')
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new Error(`网页请求失败：HTTP ${response.status}`)
+      }
+      if (!isAllowedPageContent(response)) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new Error('目标地址不是可总结的文本网页')
+      }
 
       const bytes = await readResponseBytes(response, maxPageBytes, controller.signal)
       return bytes.toString('utf8')

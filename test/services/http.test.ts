@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+
 import axios from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -282,5 +285,82 @@ describe('fetchJson timeout retry & resolveRedirectUrl safety', () => {
 
     await expect(resolveRedirectUrl('https://example.test/short', { retryDelayMs: 0 })).rejects.toThrow('协议不受支持')
     expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('strips Cookie and Authorization headers when resolveRedirectUrl crosses origins', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url === 'https://a.example.test/start') {
+        return new Response(null, { status: 302, headers: { location: 'https://b.example.test/final' } })
+      }
+      return new Response('ok', { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(resolveRedirectUrl('https://a.example.test/start', {
+      headers: { Cookie: 'secret=1', Authorization: 'Bearer abc', 'X-Trace': 'ok' },
+      retryDelayMs: 0
+    })).resolves.toBe('https://b.example.test/final')
+
+    const secondHeaders = new Headers((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.headers)
+    expect(secondHeaders.get('cookie')).toBeNull()
+    expect(secondHeaders.get('authorization')).toBeNull()
+    expect(secondHeaders.get('x-trace')).toBe('ok')
+  })
+
+  it('streams axios responses with maxBytes enforcement, no retry on size limit, premature close guard, and 204 support', async () => {
+    // 1. 流式响应超过 maxBytes 立即 destroy 且不重试
+    const destroy = vi.fn()
+    const bigStream = Readable.from([Buffer.from('1234'), Buffer.from('5678')])
+    bigStream.destroy = destroy as never
+    axiosRequest.mockReset()
+    axiosRequest.mockResolvedValueOnce({
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: bigStream
+    })
+    await expect(fetchResponse('https://example.test/stream-big', {
+      proxy: 'http://127.0.0.1:7890',
+      maxBytes: 5,
+      retryDelayMs: 0
+    })).rejects.toThrow('响应超过 5 字节限制')
+    expect(destroy).toHaveBeenCalled()
+    expect(axiosRequest).toHaveBeenCalledTimes(1)
+
+    // 2. axios ERR_BAD_RESPONSE maxContentLength 不触发重试放大
+    axiosRequest.mockReset()
+    axiosRequest.mockRejectedValue(Object.assign(new Error('maxContentLength size of 10 exceeded'), { code: 'ERR_BAD_RESPONSE' }))
+    await expect(fetchResponse('https://example.test/axios-limit', {
+      proxy: 'http://127.0.0.1:7890',
+      maxBytes: 10,
+      retryDelayMs: 0
+    })).rejects.toThrow('响应超过 10 字节限制')
+    expect(axiosRequest).toHaveBeenCalledTimes(1)
+
+    // 3. 响应流提前 close（无 end/error）不应永久挂起
+    axiosRequest.mockReset()
+    axiosRequest.mockImplementation(async () => {
+      const premature = new EventEmitter() as EventEmitter & { destroy: ReturnType<typeof vi.fn> }
+      premature.destroy = vi.fn()
+      setImmediate(() => premature.emit('close'))
+      return { status: 200, statusText: 'OK', headers: {}, data: premature }
+    })
+    await expect(fetchResponse('https://example.test/premature-close', {
+      proxy: 'http://127.0.0.1:7890',
+      retry: false
+    })).rejects.toThrow('响应流提前关闭')
+
+    // 4. 204 空响应体构造 Response 不抛 TypeError
+    axiosRequest.mockReset()
+    axiosRequest.mockResolvedValueOnce({
+      status: 204,
+      statusText: 'No Content',
+      headers: {},
+      data: Readable.from([])
+    })
+    const emptyRes = await fetchResponse('https://example.test/no-content', {
+      proxy: 'http://127.0.0.1:7890'
+    })
+    expect(emptyRes.status).toBe(204)
   })
 })

@@ -37,13 +37,13 @@ describe('sendWithMediaRetry', () => {
     vi.clearAllMocks()
   })
 
-  it('downloads images inside fake forward nodes and retries with local files', async () => {
+  it('downloads images inside fake forward nodes and retries with file:// local files', async () => {
     let retriedImageSize: number | undefined
     const send = vi.fn(async (payload?: unknown) => {
       const forwarded = payload as Array<{ message?: Array<{ file?: string }> }> | undefined
       const file = forwarded?.[0]?.message?.[1]?.file
-      if (file && !/^https?:/.test(file)) {
-        retriedImageSize = fs.statSync(file).size
+      if (file && file.startsWith('file://')) {
+        retriedImageSize = fs.statSync(file.slice('file://'.length)).size
       }
       return { messageId: 'ok' } as unknown
     })
@@ -59,21 +59,23 @@ describe('sendWithMediaRetry', () => {
       ]
     }]
 
-    const result = await sendWithMediaRetry(send, nodes)
+    const result = await sendWithMediaRetry(send, nodes, { proxy: 'http://127.0.0.1:7890' })
 
     expect(result).toEqual({ messageId: 'ok' })
     expect(send).toHaveBeenCalledTimes(2)
     expect(runtimeMocks.downloadFile).toHaveBeenCalledWith(expect.objectContaining({
       url: 'https://img.example.test/a.jpg?w=1080',
+      proxy: 'http://127.0.0.1:7890',
+      validatePublic: 'no-dns',
+      maxBytes: 10 * 1024 * 1024,
       headers: expect.objectContaining({ Referer: 'https://img.example.test/' })
     }))
     const retried = send.mock.calls[1]?.[0] as typeof nodes
     const image = retried[0]?.message?.[1] as { file?: string }
-    expect(image.file).toMatch(/\.jpg$/)
-    expect(image.file).not.toMatch(/^https?:/)
+    expect(image.file).toMatch(/^file:\/\/.*\.jpg$/)
     // 本地副本在发送时必须已追加随机字节（否则 QQ 侧 hash 不变仍会风控），发完后及时清理临时文件。
     expect(retriedImageSize).toBe(2053)
-    expect(fs.existsSync(image.file as string)).toBe(false)
+    expect(fs.existsSync((image.file as string).slice('file://'.length))).toBe(false)
   })
 
   it('falls back to cache-busted urls when localizing fails', async () => {
@@ -86,6 +88,40 @@ describe('sendWithMediaRetry', () => {
 
     const retried = send.mock.calls[1]?.[0] as Array<{ file?: string }>
     expect(retried[0]?.file).toMatch(/^https:\/\/img\.example\.test\/b\.jpg\?hira-retry=/)
+  })
+
+  it('enforces a global 4-download concurrency cap across nested forward nodes', async () => {
+    let active = 0
+    let peak = 0
+    runtimeMocks.downloadFile.mockImplementation(async (options: { output: string }) => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise(resolve => setTimeout(resolve, 15))
+      fs.writeFileSync(options.output, Buffer.alloc(2048, 1))
+      active -= 1
+      return options.output
+    })
+
+    const send = vi.fn(async () => ({ messageId: 'ok' }) as unknown)
+    send.mockRejectedValueOnce(new Error('risk control'))
+    // 4 个合并转发节点 × 每节点 3 张图 = 12 张图，全局峰值并发必须 <= 4
+    const nodes = Array.from({ length: 4 }, (_node, nodeIndex) => ({
+      type: 'node',
+      subType: 'fake',
+      userId: '10001',
+      nickname: `节点${nodeIndex}`,
+      message: Array.from({ length: 3 }, (_img, imgIndex) => ({
+        type: 'image',
+        file: `https://img.example.test/n${nodeIndex}-i${imgIndex}.jpg`
+      }))
+    }))
+
+    await sendWithMediaRetry(send, nodes)
+
+    expect(runtimeMocks.downloadFile).toHaveBeenCalledTimes(12)
+    expect(runtimeMocks.downloadFile).toHaveBeenCalledWith(expect.objectContaining({ validatePublic: true }))
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(4)
   })
 })
 

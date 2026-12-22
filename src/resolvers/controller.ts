@@ -75,6 +75,43 @@ const checkAndMarkCooldown = (peerKey: string, now: number) => {
   return false
 }
 
+const isSafeRemoteUrl = (value: string | undefined): value is string => Boolean(value && /^https?:\/\//i.test(value.trim()))
+
+/**
+ * 出口兜底净化：所有解析器产物均为惰性远程媒体，绝不允许将 file://、本地路径或非 HTTP(S) 伪协议带入发送/渲染链路。
+ */
+const sanitizeResolvedPost = (post: ResolvedPost): ResolvedPost => ({
+  ...post,
+  pageUrl: isSafeRemoteUrl(post.pageUrl) ? post.pageUrl.trim() : undefined,
+  images: post.images.filter(isSafeRemoteUrl).map(item => item.trim()),
+  videos: post.videos
+    .filter(video => isSafeRemoteUrl(video.url))
+    .map(video => {
+      const backupUrls = video.backupUrls?.filter(isSafeRemoteUrl).map(item => item.trim())
+      const audioBackupUrls = video.audioBackupUrls?.filter(isSafeRemoteUrl).map(item => item.trim())
+      return {
+        url: video.url.trim(),
+        ...(backupUrls && backupUrls.length > 0 ? { backupUrls } : {}),
+        ...(isSafeRemoteUrl(video.audioUrl) ? { audioUrl: video.audioUrl.trim() } : {}),
+        ...(audioBackupUrls && audioBackupUrls.length > 0 ? { audioBackupUrls } : {})
+      }
+    }),
+  extras: post.extras
+    ? {
+        ...post.extras,
+        coverUrl: isSafeRemoteUrl(post.extras.coverUrl) ? post.extras.coverUrl.trim() : undefined,
+        authorAvatar: isSafeRemoteUrl(post.extras.authorAvatar) ? post.extras.authorAvatar.trim() : undefined,
+        contentBlocks: post.extras.contentBlocks
+          ?.filter(block => block.type === 'text' || isSafeRemoteUrl(block.url))
+          .map(block => block.type === 'image' ? { ...block, url: block.url.trim() } : block),
+        commentBlocks: post.extras.commentBlocks?.map(comment => ({
+          ...comment,
+          images: comment.images.filter(isSafeRemoteUrl).map(item => item.trim())
+        }))
+      }
+    : undefined
+})
+
 const resolveMatched = async (
   match: NonNullable<ReturnType<typeof matchResolver>>,
   url: string,
@@ -83,15 +120,17 @@ const resolveMatched = async (
 ): Promise<ResolverResult> => {
   const shareMeta = extractShareCardMeta(message)
 
-  if (match.platform === 'bilibili') return resolveBilibili(url, config.cookies.bilibili)
-  if (match.platform === 'douyin') return resolveDouyin(url, config.cookies.douyin, config.generalApis)
-  if (match.platform === 'weibo') return resolveWeibo(url, config.cookies.weibo)
-  if (match.platform === 'tieba') return resolveTieba(url, config.generalApis, shareMeta)
-  if (match.platform === 'xiaoheihe') return resolveXiaoheihe(url, config.cookies.xiaoheihe)
-  if (match.platform === 'xiaohongshu') return resolveXiaohongshu(url, config.cookies.xiaohongshu)
-  if (match.platform === 'kuaishou') return resolveKuaishou(url, config.generalApis)
+  let result: ResolverResult
+  if (match.platform === 'bilibili') result = await resolveBilibili(url, config.cookies.bilibili)
+  else if (match.platform === 'douyin') result = await resolveDouyin(url, config.cookies.douyin, config.generalApis)
+  else if (match.platform === 'weibo') result = await resolveWeibo(url, config.cookies.weibo)
+  else if (match.platform === 'tieba') result = await resolveTieba(url, config.generalApis, shareMeta)
+  else if (match.platform === 'xiaoheihe') result = await resolveXiaoheihe(url, config.cookies.xiaoheihe)
+  else if (match.platform === 'xiaohongshu') result = await resolveXiaohongshu(url, config.cookies.xiaohongshu)
+  else if (match.platform === 'kuaishou') result = await resolveKuaishou(url, config.generalApis)
+  else result = await resolveGeneral(url, config.generalApis)
 
-  return resolveGeneral(url, config.generalApis)
+  return 'ok' in result ? result : sanitizeResolvedPost(result)
 }
 
 export const handleResolverMessage = async (e: Message, next?: () => unknown) => {

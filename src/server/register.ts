@@ -11,7 +11,7 @@ import { validateHiraConfig } from '@/config/validation'
 import { Root } from '@/root'
 import { errorMessage } from '@/shared/appRuntime'
 import type { HiraConfig } from '@/types/config'
-import { mergeConfigPatch } from '@/web/configAdapter'
+import { mergeConfigPatch, unflattenConfig } from '@/web/configAdapter'
 
 type ConfigModule = keyof HiraConfig
 
@@ -45,7 +45,10 @@ const sendError = (res: express.Response, status: number, message: string) => {
 }
 
 const handleConfigSave = (req: express.Request, res: express.Response, moduleName?: ConfigModule) => {
-  const nextConfig = req.body?.config ?? req.body
+  const body = req.body
+  const nextConfig = body && typeof body === 'object' && !Array.isArray(body) && 'config' in body
+    ? (body as Record<string, unknown>).config
+    : body
   if (!nextConfig || typeof nextConfig !== 'object' || Array.isArray(nextConfig)) {
     sendError(res, 400, '请求体必须是有效的配置对象')
     return
@@ -53,7 +56,14 @@ const handleConfigSave = (req: express.Request, res: express.Response, moduleNam
 
   try {
     const current = readAllConfig()
-    const rawPatch = (moduleName ? { [moduleName]: nextConfig } : nextConfig) as Partial<HiraConfig>
+    const normalizedPatch = moduleName
+      ? {
+          [moduleName]: Object.keys(nextConfig as Record<string, unknown>).some(key => key.includes('.'))
+            ? unflattenConfig(nextConfig as Record<string, unknown>)
+            : nextConfig
+        }
+      : nextConfig
+    const rawPatch = normalizedPatch as Partial<HiraConfig>
     const merged = restoreMaskedSecrets(current, mergeConfigPatch(current, rawPatch))
     const errors = validateHiraConfig(merged)
     if (errors.length > 0) {
@@ -117,8 +127,8 @@ apiRouter.get('/v1/config/:module', authMiddleware, (req: express.Request, res: 
   }
 })
 
+// Karin 的 authMiddleware 仅放行 GET / POST（PUT 会被框架直接拦截为 405），因此配置保存统一通过 POST 暴露。
 apiRouter.post('/v1/config', authMiddleware, (req: express.Request, res: express.Response) => handleConfigSave(req, res))
-apiRouter.put('/v1/config', authMiddleware, (req: express.Request, res: express.Response) => handleConfigSave(req, res))
 
 const handleModuleConfigSave = (req: express.Request, res: express.Response) => {
   const moduleName = req.params.module
@@ -130,7 +140,6 @@ const handleModuleConfigSave = (req: express.Request, res: express.Response) => 
 }
 
 apiRouter.post('/v1/config/:module', authMiddleware, handleModuleConfigSave)
-apiRouter.put('/v1/config/:module', authMiddleware, handleModuleConfigSave)
 
 /**
  * 显式导出真实（未脱敏）Cookie，仅在管理员鉴权通过后按需返回，供 Cookie 迁移面板使用。

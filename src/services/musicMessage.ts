@@ -28,12 +28,26 @@ export { nativeMusicCard }
 
 export const replyMusicPlayable = sendMusicCard
 
+const untrustedVoiceFallbackText = (playable: MusicPlayable) => {
+  const artists = formatArtists(playable.item.artists)
+  return `${playable.item.title} - ${artists}\n${playable.item.pageUrl}`
+}
+
 export const replyVoiceFileOrAudio = async (e: Message, playable: MusicPlayable, voiceFile?: string) => {
+  // 来自不受信任卡片的地址必须经本地安全下载转码，不允许在本地文件缺失或发送失败时直接交给协议端拉取原始 URL 或透传给第三方卡片通道（防 SSRF）。
+  if (playable.validatePublic && !voiceFile) {
+    await e.reply(untrustedVoiceFallbackText(playable) as ReplyPayload)
+    return undefined
+  }
   try {
     const result = await e.reply(segment.record(toRecordFile(voiceFile || playable.audioUrl)) as ReplyPayload)
     return result?.messageId
   } catch (error) {
     logger.warn(`[Hira-语音] 发送语音失败，尝试降级：${error instanceof Error ? error.message : String(error)}`)
+    if (playable.validatePublic) {
+      await e.reply(untrustedVoiceFallbackText(playable) as ReplyPayload)
+      return undefined
+    }
     if (voiceFile && voiceFile !== playable.audioUrl) {
       try {
         const result = await e.reply(segment.record(toRecordFile(playable.audioUrl)) as ReplyPayload)

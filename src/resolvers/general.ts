@@ -47,6 +47,18 @@ const firstString = (...values: unknown[]) => {
   return undefined
 }
 
+const isHttpUrl = (value: string) => /^https?:\/\//i.test(value)
+
+const httpStringValues = (value: unknown): string[] => stringValues(value).filter(isHttpUrl)
+
+const firstHttpString = (...values: unknown[]) => {
+  for (const value of values) {
+    const text = httpStringValues(value)[0]
+    if (text) return text
+  }
+  return undefined
+}
+
 export const isLikelyVideoUrl = (url: string) => {
   const normalized = url.toLowerCase()
   return !(
@@ -87,7 +99,7 @@ export const normalizeGeneralApiResponse = (
     userObject?.name,
     userObject?.nickname
   )
-  const authorAvatar = firstString(
+  const authorAvatar = firstHttpString(
     data.avatar,
     data.authorAvatar,
     data.author_avatar,
@@ -105,25 +117,25 @@ export const normalizeGeneralApiResponse = (
     data.picture,
     data.thumbnail,
     data.thumb
-  ].flatMap(stringValues)
+  ].flatMap(httpStringValues)
   const rawImages = coverCandidates.concat(
-    stringValues(data.images),
-    stringValues(data.imageUrl),
-    stringValues(data.image_url),
-    stringValues(data.pics),
-    stringValues(data.picUrls),
-    stringValues(data.pic_urls),
-    stringValues(data.imgurl)
+    httpStringValues(data.images),
+    httpStringValues(data.imageUrl),
+    httpStringValues(data.image_url),
+    httpStringValues(data.pics),
+    httpStringValues(data.picUrls),
+    httpStringValues(data.pic_urls),
+    httpStringValues(data.imgurl)
   )
   const images = dedupeImageUrls(rawImages)
   const coverUrl = dedupeImageUrls(coverCandidates)[0] || images[0]
   const videos = uniqueStrings([
-    ...stringValues(data.url),
-    ...stringValues(data.playAddr),
-    ...stringValues(data.play_addr),
-    ...stringValues(data.videoUrl),
-    ...stringValues(data.video_url),
-    ...stringValues(data.video)
+    ...httpStringValues(data.url),
+    ...httpStringValues(data.playAddr),
+    ...httpStringValues(data.play_addr),
+    ...httpStringValues(data.videoUrl),
+    ...httpStringValues(data.video_url),
+    ...httpStringValues(data.video)
   ]).filter(isLikelyVideoUrl)
 
   if (videos.length === 0 && images.length === 0) return failure(displayName, 'no media found', platform)

@@ -8,7 +8,9 @@ import { buildStatusCardHtml, logCardRenderFailure, renderCardImage } from '@/se
 import { replyText } from '@/services/message'
 import { createConfiguredCommandRegExp, isHiraAppEnabled } from '@/shared/appRuntime'
 
-export const statusReg = createConfiguredCommandRegExp(Config.app.statusCommand, ['hira\\s*状态', 'hi\\s*状态'])
+const statusAliases = ['hira\\s*状态', 'hi\\s*状态']
+
+export const statusReg = createConfiguredCommandRegExp(Config.app.statusCommand, statusAliases)
 export const cleanupReg = /^#?(?:hira|hi)\s*清理垃圾$/i
 
 type ReplyPayload = Parameters<Message['reply']>[0]
@@ -17,18 +19,20 @@ const switchStatus = (enabled: boolean) => enabled ? 'ok' : 'off'
 const switchText = (enabled: boolean) => enabled ? '开启' : '关闭'
 
 export const statusText = () => {
-  const { music, resolver, light, translate, ai, runtime } = Config
+  const { app, music, resolver, light, meme, translate, antispam, ai, runtime } = Config
   return [
     `${Root.pluginName} v${Root.pluginVersion}`,
     `点歌：${switchText(music.enabled)}，默认源：${music.defaultSource}`,
     `多平台解析：${switchText(resolver.enabled)}，KKK兼容：${switchText(resolver.kkkCompat)}`,
-    `轻量命令：${switchText(light.enabled)}，翻译：${switchText(translate.enabled)}`,
-    `AI总结：${switchText(ai.summaryEnabled)}`,
+    `轻量命令：${switchText(light.enabled)}，表情包：${switchText(meme.enabled)}，翻译：${switchText(translate.enabled)}`,
+    `防刷屏：${switchText(antispam.enabled)}（模式：${antispam.mode}${antispam.dryRun ? '，静默' : ''}）`,
+    `AI总结：${switchText(ai.summaryEnabled)}，更新推送：${switchText(app.updateNotify.enabled)}`,
     `ffmpeg：${runtime.ffmpegPath}`
   ].join('\n')
 }
 
 export const replyStatus = async (e: Message) => {
+  const enabledCategories = Config.meme.categories.filter(item => item.enabled).length
   try {
     const images = await renderCardImage({
       name: 'status',
@@ -50,15 +54,27 @@ export const replyStatus = async (e: Message) => {
             status: switchStatus(Config.resolver.enabled)
           },
           {
-            label: '轻量命令',
+            label: '轻量与翻译',
             value: switchText(Config.light.enabled),
             detail: `翻译：${switchText(Config.translate.enabled)}`,
             status: switchStatus(Config.light.enabled)
           },
           {
+            label: '表情包',
+            value: switchText(Config.meme.enabled),
+            detail: `已启用 ${enabledCategories} 个分类，默认 ${Config.meme.defaultCount} 张`,
+            status: switchStatus(Config.meme.enabled)
+          },
+          {
+            label: '防刷屏',
+            value: switchText(Config.antispam.enabled),
+            detail: `模式：${Config.antispam.mode}${Config.antispam.dryRun ? '（仅记录不发送）' : ''}`,
+            status: switchStatus(Config.antispam.enabled)
+          },
+          {
             label: 'AI 总结',
             value: switchText(Config.ai.summaryEnabled),
-            detail: Config.ai.model,
+            detail: `${Config.ai.model} · 更新推送：${switchText(Config.app.updateNotify.enabled)}`,
             status: switchStatus(Config.ai.summaryEnabled)
           },
           {
@@ -80,6 +96,7 @@ export const replyStatus = async (e: Message) => {
 
 export const status = karin.command(statusReg, async (e, next) => {
   if (!isHiraAppEnabled()) return next?.()
+  if (!createConfiguredCommandRegExp(Config.app.statusCommand, statusAliases).test(e.msg.trim())) return next?.()
   await replyStatus(e)
   return true
 }, {

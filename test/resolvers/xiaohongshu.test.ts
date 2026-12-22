@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { extractXiaohongshuNoteId, normalizeXiaohongshuNote } from '@/resolvers/xiaohongshu'
+import { extractXiaohongshuNoteId, normalizeXiaohongshuNote, resolveXiaohongshu } from '@/resolvers/xiaohongshu'
 
 describe('xiaohongshu resolver helpers', () => {
   it('extracts note ids from supported links', () => {
@@ -200,5 +200,50 @@ describe('xiaohongshu resolver helpers', () => {
       images: ['https://img/real.jpg']
     })
     expect('ok' in result).toBe(false)
+  })
+})
+
+describe('resolveXiaohongshu redirect host guard', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('refuses to send Xiaohongshu cookies when a short link redirects off-domain', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url === 'https://xhslink.com/o/evil') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example.test/explore/65f000000000000000000001' }
+        })
+      }
+      if (url === 'https://evil.example.test/explore/65f000000000000000000001') {
+        return new Response('ok', { status: 200 })
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await resolveXiaohongshu('https://xhslink.com/o/evil', 'web_session=secret-cookie')
+
+    expect(result).toMatchObject({
+      platform: 'xiaohongshu',
+      ok: false,
+      reason: '小红书短链跳转到了非小红书域名'
+    })
+    for (const call of fetchMock.mock.calls as Array<[string, RequestInit | undefined]>) {
+      const headers = new Headers(call[1]?.headers)
+      expect(headers.get('cookie')).toBeNull()
+    }
+  })
+
+  it('reports expand failure clearly when short link expansion throws a network error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
+
+    const result = await resolveXiaohongshu('https://xhslink.com/o/timeout', 'web_session=secret-cookie')
+    expect(result).toMatchObject({
+      platform: 'xiaohongshu',
+      ok: false,
+      reason: '小红书短链展开失败，请稍后重试'
+    })
   })
 })

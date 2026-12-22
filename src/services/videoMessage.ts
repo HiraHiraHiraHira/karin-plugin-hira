@@ -113,6 +113,7 @@ const videoExtension = (url: string) => {
 const downloadResolverMedia = async (temp: TempScope, url: string, ext: string, referer?: string) => {
   const runtimeConfig = Config.runtime
   const output = temp.createPath(ext)
+  const proxy = Config.resolver.proxy.trim() || undefined
   await downloadFile({
     url,
     output,
@@ -122,9 +123,33 @@ const downloadResolverMedia = async (temp: TempScope, url: string, ext: string, 
     },
     timeoutMs: Math.max(5, runtimeConfig.downloadTimeoutSeconds) * 1000,
     maxBytes: runtimeConfig.maxVideoFileSizeBytes,
-    proxy: Config.resolver.proxy || undefined
+    proxy,
+    validatePublic: proxy ? 'no-dns' : true,
+    rejectTextResponse: true
   })
   return output
+}
+
+/** 按主链 → 备用 CDN 线路顺序尝试下载，解决 B站单节点返回 403/567 导致整体下载失败的问题。 */
+const downloadResolverMediaWithFallback = async (
+  temp: TempScope,
+  urls: readonly string[],
+  ext: string,
+  referer?: string
+) => {
+  const candidates = Array.from(new Set(urls.map(item => item.trim()).filter(Boolean)))
+  let lastError: unknown
+  for (let index = 0; index < candidates.length; index += 1) {
+    try {
+      return await downloadResolverMedia(temp, candidates[index]!, ext, referer)
+    } catch (error) {
+      lastError = error
+      if (index + 1 < candidates.length) {
+        logger.warn(`[hira] media download failed on candidate ${index + 1}/${candidates.length}, trying backup CDN: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError || '下载失败'))
 }
 
 const tryFfmpeg = async (options: Parameters<typeof runFfmpeg>[0]) => {
@@ -141,11 +166,16 @@ const tryFfmpeg = async (options: Parameters<typeof runFfmpeg>[0]) => {
  * 再按需做 QQ 兼容转封装; 本地视频保持原样, 不重复转码.
  * 所有中间产物（原始分轨、未转封装视频、失败半成品）均由 `withTempScope` 自动回收，只保留最终发出的文件。
  */
-const audioTrackOrDefault = async (temp: TempScope, audioUrl: string | undefined, referer?: string) => {
+const audioTrackOrDefault = async (
+  temp: TempScope,
+  audioUrl: string | undefined,
+  audioBackupUrls: readonly string[] | undefined,
+  referer?: string
+) => {
   if (!audioUrl) return undefined
   if (!isRemoteMedia(audioUrl)) return audioUrl
   try {
-    return await downloadResolverMedia(temp, audioUrl, 'm4a', referer)
+    return await downloadResolverMediaWithFallback(temp, [audioUrl, ...(audioBackupUrls ?? [])], 'm4a', referer)
   } catch (error) {
     // 音轨失败不应丢掉已下载的视频: 跳过合并, 继续发视频本体 (R 同款降级).
     logger.warn(`[hira] audio track download failed, sending video only: ${error instanceof Error ? error.message : String(error)}`)
@@ -160,7 +190,7 @@ export const prepareResolverVideo = async (video: ResolverVideo, options?: { ref
   if (/\.m3u8(?:$|[?#])/i.test(sourceUrl)) throw new Error('暂不支持 HLS (m3u8) 直链，请点击原链接观看')
 
   return withTempScope('video', async (temp) => {
-    const audioFile = await audioTrackOrDefault(temp, video.audioUrl?.trim(), options?.referer)
+    const audioFile = await audioTrackOrDefault(temp, video.audioUrl?.trim(), video.audioBackupUrls, options?.referer)
     const remote = isRemoteMedia(sourceUrl)
 
     if (!remote) {
@@ -174,7 +204,12 @@ export const prepareResolverVideo = async (video: ResolverVideo, options?: { ref
       return merged ? temp.retain(merged) : sourceUrl
     }
 
-    let videoFile = await downloadResolverMedia(temp, sourceUrl, videoExtension(sourceUrl), options?.referer)
+    let videoFile = await downloadResolverMediaWithFallback(
+      temp,
+      [sourceUrl, ...(video.backupUrls ?? [])],
+      videoExtension(sourceUrl),
+      options?.referer
+    )
     if (audioFile) {
       const merged = await tryFfmpeg({
         format: 'merge',

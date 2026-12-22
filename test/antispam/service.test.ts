@@ -202,14 +202,31 @@ describe('AntispamTracker both 口径', () => {
 })
 
 describe('AntispamTracker 回收', () => {
-  it('prune 只清掉窗口外的 key', () => {
+  it('prune 只清掉窗口外的 key，但保留仍在冷却期的长文/图片桶', () => {
     const tracker = new AntispamTracker()
+    const textRule: AntispamRule = { ...baseRule, textThreshold: 100, cooldownSeconds: 600 }
     tracker.record('old', metric(1), at(0), baseRule)
     tracker.record('fresh', metric(1), at(1000), baseRule)
+    // 长文违规触发冷却（hits 为空数组）
+    expect(tracker.record('long-text', metric(0, 150), at(900), textRule).fire).toBe(true)
+
     tracker.prune(at(1000), 600_000)
-    expect(tracker.size).toBe(1)
+    // old 已过窗口应被清；fresh 在窗口内、long-text 仍在冷却期均须保留
+    expect(tracker.size).toBe(2)
+    expect(tracker.record('long-text', metric(0, 150), at(1001), textRule).cooling).toBe(true)
+
     tracker.reset()
     expect(tracker.size).toBe(0)
+  })
+
+  it('普通文字消息不会在冷却结束后误触发图片连发/窗口刷屏警告', () => {
+    const tracker = new AntispamTracker()
+    const rule: AntispamRule = { ...baseRule, mode: 'both', windowSeconds: 600, windowThreshold: 4, cooldownSeconds: 10 }
+    expect(tracker.record('g:u', metric(4), at(0), rule).fire).toBe(true)
+    // 冷却结束后发一条普通文字（images=0），即使历史窗口里仍有 4 张图，也不能误判为刷图
+    const textAfterCooldown = tracker.record('g:u', metric(0, 5), at(20), rule)
+    expect(textAfterCooldown.hit).toBe(false)
+    expect(textAfterCooldown.fire).toBe(false)
   })
 })
 

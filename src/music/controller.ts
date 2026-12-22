@@ -13,6 +13,7 @@ import { MusicSessionStore, type MusicSessionListTarget } from '@/music/session'
 import {
   MUSIC_SOURCE_LABELS,
   type MusicBilibiliLinkCommand,
+  type MusicDownloadCommand,
   type MusicItem,
   type MusicLyricsCommand,
   type MusicPersonalizedCommand,
@@ -25,7 +26,7 @@ import {
 } from '@/music/types'
 import { pcqqVoiceWarning, resolveVoiceFile, voiceUploadPlaceholder } from '@/music/voice'
 import { downloadFile } from '@/runtime/downloader'
-import { ensureTempDir, getTempRoot } from '@/runtime/temp'
+import { createTempFilePath } from '@/runtime/temp'
 import { replyMusicList, replyMusicPlayable, replyPlainText, replyText, replyVoiceFileOrAudio } from '@/services/message'
 import { canSendResolverForward, resolveEventForwardIdentity } from '@/services/resolverForward'
 import { resolveRedirectUrl } from '@/services/http'
@@ -170,7 +171,8 @@ const playableOfCard = (card: QuotedMusicCard): MusicPlayable => ({
     artists: card.desc ? [card.desc] : [],
     pageUrl: card.jumpUrl || card.musicUrl
   },
-  audioUrl: card.musicUrl
+  audioUrl: card.musicUrl,
+  validatePublic: true
 })
 
 const readQuotedMusicCard = async (e: Message) => {
@@ -198,6 +200,10 @@ const safeRemoveFile = (file: string | undefined) => {
  * 高清直传成功才提示 PCQQ 兼容性.
  */
 const sendPlayableVoice = async (e: Message, playable: MusicPlayable, highQuality = false) => {
+  if (playable.cardOnly) {
+    await replyText(e, `《${playable.item.title}》暂无可用音频直链（可能需要会员或受版权限制），暂不支持发送语音`)
+    return
+  }
   try {
     // 占位消息 30 秒后自动撤回, 不长期占聊天区.
     await replyPlainText(e, voiceUploadPlaceholder(playable), { recallMsg: 30 })
@@ -205,8 +211,8 @@ const sendPlayableVoice = async (e: Message, playable: MusicPlayable, highQualit
     // 占位发送失败忽略, 继续走语音链.
   }
 
-  if (highQuality) {
-    // 云崽 transcoding=false: 原音质直传, 不走转码.
+  if (highQuality && !playable.validatePublic) {
+    // 云崽 transcoding=false: 原音质直传, 不走转码（不受信任的引用卡片必须先走本地安全下载校验重定向）。
     let directMessageId: string | undefined
     try {
       const result = await e.reply(segment.record(playable.audioUrl))
@@ -249,24 +255,57 @@ const musicFileExtension = (url: string) => {
   }
 }
 
+const windowsReservedFilename = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
+const truncateUtf8Bytes = (text: string, maxBytes: number) => {
+  let bytes = 0
+  let result = ''
+  for (const char of text) {
+    const size = Buffer.byteLength(char, 'utf8')
+    if (bytes + size > maxBytes) break
+    bytes += size
+    result += char
+  }
+  return result
+}
+
+const sanitizeDownloadFilename = (title: string, artists: string[], ext: string) => {
+  const artistText = formatArtists(artists).trim()
+  const base = artistText ? `${title}-${artistText}` : title
+  const cleaned = base
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_')
+    .trim()
+  // 按 UTF-8 字节截断（<= 180 字节）并去除末尾点/空格，避免 ext4 255 字节上限或 Windows 保留名报错
+  let safeStem = truncateUtf8Bytes(cleaned || 'music', 180).replace(/[. ]+$/g, '').trim()
+  if (!safeStem || safeStem === '.' || safeStem === '..' || windowsReservedFilename.test(safeStem)) {
+    safeStem = 'music'
+  }
+  return `${safeStem}.${ext}`
+}
+
 /** 引用卡片下载音乐: 先校验公网地址并限制体积，落盘后用 uploadFile 发群文件并清理临时文件。 */
 const downloadPlayableAudio = async (e: Message, playable: MusicPlayable) => {
+  if (playable.cardOnly) {
+    throw new Error(`《${playable.item.title}》暂无可用音频直链（可能需要会员或受版权限制），暂不支持下载`)
+  }
   await validatePublicUrl(playable.audioUrl)
-  const filename = `${playable.item.title}-${formatArtists(playable.item.artists)}.${musicFileExtension(playable.audioUrl)}`
-    .replace(/[\\/:*?"<>|]/g, '_')
+  const ext = musicFileExtension(playable.audioUrl)
+  const filename = sanitizeDownloadFilename(playable.item.title, playable.item.artists, ext)
 
   if (!(['group', 'friend'].includes(e.contact.scene) && typeof e.bot.uploadFile === 'function')) {
     await replyPlainText(e, `${filename}\n${playable.audioUrl}`)
     return
   }
 
-  const dir = ensureTempDir(getTempRoot(), 'music-download')
-  const output = path.join(dir, `${Date.now()}-${filename}`)
+  const output = createTempFilePath('music-download', ext)
   try {
     await downloadFile({
       url: playable.audioUrl,
       output,
-      maxBytes: Config.runtime.maxAudioFileSizeBytes
+      maxBytes: Config.runtime.maxAudioFileSizeBytes,
+      validatePublic: true,
+      rejectTextResponse: true
     })
     await e.bot.uploadFile(e.contact, output, filename)
   } finally {
@@ -410,7 +449,7 @@ const handleLyricsCommand = async (e: Message, command: MusicLyricsCommand) => {
   return true
 }
 
-const handleVoiceOrDownloadCommand = async (e: Message, command: MusicVoiceCommand | { type: 'download' }) => {
+const handleVoiceOrDownloadCommand = async (e: Message, command: MusicVoiceCommand | MusicDownloadCommand) => {
   const musicConfig = Config.music
   if (command.type === 'voice' && !musicConfig.voiceEnabled) {
     await replyText(e, '语音点歌当前未开启')
@@ -430,8 +469,8 @@ const handleVoiceOrDownloadCommand = async (e: Message, command: MusicVoiceComma
   }
 
   if (command.type === 'download') {
-    // 没有引用卡片时退回当前会话曲目（贴链接播放过也算）
-    const item = selectItem(e)
+    // 没有引用卡片时退回当前会话曲目（支持 #下载音乐 <序号> 与贴链接播放记忆）
+    const item = selectItem(e, command.index)
     if (!item) {
       await replyText(e, '请先点歌或 哔哩播放<链接>，再发 #下载音乐')
       return true

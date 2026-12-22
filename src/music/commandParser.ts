@@ -73,7 +73,10 @@ export const parseMusicCommand = (message: string): MusicCommand => {
     }
   }
 
-  if (/^#?下载音乐\s*(?:[1-9]\d*)?$/.test(msg)) return { type: 'download' }
+  const download = msg.match(/^#?下载音乐\s*([1-9]\d*)?$/)
+  if (download) {
+    return download[1] ? { type: 'download', index: Number(download[1]) } : { type: 'download' }
+  }
 
   const clean = stripHash(msg)
   if (musicCookieCommandPattern.test(clean)) return { type: 'none' }

@@ -578,4 +578,36 @@ describe('douyin resolver helpers', () => {
     if (!('ok' in result)) throw new Error('expected failure')
     expect(result.reason).toContain('直播间信息')
   })
+
+  it('blocks off-domain short link redirects before detail/SSR/general-api fallback and reports expand failures clearly', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === 'https://v.douyin.com/evil/') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example.test/video/7380000000000000000' }
+        })
+      }
+      if (url === 'https://evil.example.test/video/7380000000000000000') {
+        return new Response('ok', { status: 200 })
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const offDomain = await resolveDouyin('https://v.douyin.com/evil/', 'ttwid=secret', ['https://general.example.test/?url={url}'])
+    expect(offDomain).toMatchObject({
+      platform: 'douyin',
+      ok: false,
+      reason: '抖音短链跳转到了非抖音域名'
+    })
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('general.example.test'), expect.anything())
+
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network down') }))
+    const failedExpand = await resolveDouyin('https://v.douyin.com/broken/', '', [])
+    expect(failedExpand).toMatchObject({
+      platform: 'douyin',
+      ok: false,
+      reason: '抖音短链展开失败，请稍后重试'
+    })
+  })
 })

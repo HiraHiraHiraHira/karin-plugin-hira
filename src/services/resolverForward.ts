@@ -1,6 +1,7 @@
 import type { CustomNodeElement, Elements, Message, SendElement } from 'node-karin'
 import { common, logger, segment } from 'node-karin'
 
+import { Config } from '@/config'
 import { dedupeImageUrls, dedupeRichContentBlocks, type ImageDedupeOptions } from '@/resolvers/media'
 import type { ResolvedPost, ResolverPlatform, RichCommentBlock, RichContentBlock } from '@/resolvers/types'
 import { sendWithMediaRetry } from '@/services/mediaRetry'
@@ -110,7 +111,8 @@ export const sendResolverForward = async (
       prompt,
       news: [{ text: '点击查看完整内容' }]
     }),
-    nodes
+    nodes,
+    { proxy: Config.resolver.proxy.trim() || undefined }
   )
 }
 

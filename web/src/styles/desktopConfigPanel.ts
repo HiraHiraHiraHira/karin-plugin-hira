@@ -20,7 +20,7 @@ export const desktopConfigPanelClasses: ConfigPanelLayoutClasses = {
   root: 'relative flex min-w-0 max-w-full flex-col gap-8',
   loading: 'flex min-h-80 items-center justify-center gap-3',
   form: 'flex min-w-0 max-w-full flex-col gap-6',
-  floatingActions: 'fixed right-6 top-20 z-10',
+  floatingActions: 'fixed right-6 top-20 z-10 rounded-xl bg-background/85 px-2 py-1.5 shadow-sm backdrop-blur-md',
   actionControls: 'flex items-center justify-end gap-3',
   sectionHeader: 'p-2',
   sectionContent: 'p-6',

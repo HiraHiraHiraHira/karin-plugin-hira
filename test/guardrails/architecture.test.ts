@@ -349,6 +349,7 @@ describe('architecture & verification guardrails', () => {
     it('prevents non-resolver modules (music, light, summary, translate, meme, update) from using resolver proxy', () => {
       const allowExact = new Set([
         'src/services/resolverHttp.ts',
+        'src/services/resolverForward.ts',
         'src/services/previewCover.ts',
         'src/services/videoMessage.ts'
       ])
@@ -463,6 +464,7 @@ describe('architecture & verification guardrails', () => {
     it('findResolverProxyBoundaryViolations accepts allowlisted/type-only/comment usages and rejects leaks', () => {
       const allowExact = new Set([
         'src/services/resolverHttp.ts',
+        'src/services/resolverForward.ts',
         'src/services/previewCover.ts',
         'src/services/videoMessage.ts'
       ])

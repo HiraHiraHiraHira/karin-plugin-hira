@@ -33,21 +33,30 @@ let cache: CacheEntry | undefined
 
 const emptyFile = (): SwitchFile => ({})
 
-/** 读文件，按 mtime + size 缓存；手改文件后立刻生效，不用重启 */
-const readFile = (): SwitchFile => {
+/** 读文件，按 mtime + size 缓存；手改文件后立刻生效，不用重启。strict=true 时解析损坏直接抛错，避免写回空对象清空其他群配置。 */
+const readFile = (strict = false): SwitchFile => {
   try {
     const target = file()
     const stat = fs.statSync(target)
     if (cache && cache.mtimeMs === stat.mtimeMs && cache.size === stat.size) return cache.data
-    const parsed = JSON.parse(fs.readFileSync(target, 'utf8')) as SwitchFile
-    const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : emptyFile()
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf8')) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('群开关配置文件不是有效的 JSON 对象')
+    }
+    const data = parsed as SwitchFile
     cache = { mtimeMs: stat.mtimeMs, size: stat.size, data }
     return data
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
-    if (code !== 'ENOENT') {
-      logger.warn(`[karin-plugin-hira] 读取群开关配置失败，已回退为空状态: ${error}`)
+    if (code === 'ENOENT') {
+      cache = undefined
+      return emptyFile()
     }
+    if (strict) {
+      throw new Error(`群开关配置文件读取失败，已阻止覆盖以保护现有配置：${error instanceof Error ? error.message : String(error)}`)
+    }
+    cache = undefined
+    logger.warn(`[karin-plugin-hira] 读取群开关配置失败，已回退为空状态: ${error}`)
     return emptyFile()
   }
 }
@@ -109,8 +118,8 @@ export const applySwitchChanges = (
   changes: SwitchChange[],
   operator?: string
 ) => {
-  // 深拷贝后再修改，避免写盘失败时污染内存缓存造成内存与磁盘不一致
-  const data = structuredClone(readFile())
+  // 深拷贝后再修改，避免写盘失败时污染内存缓存造成内存与磁盘不一致；strict 读盘防止损坏文件被空对象覆盖
+  const data = structuredClone(readFile(true))
   const key = groupSwitchKey(selfId, groupId)
   const current = new Set(data[key]?.disabled ?? [])
   const before = new Set(current)
@@ -150,7 +159,7 @@ export const setAllModules = (
   enabled: boolean,
   operator?: string
 ) => {
-  const data = structuredClone(readFile())
+  const data = structuredClone(readFile(true))
   const key = groupSwitchKey(selfId, groupId)
   if (enabled) {
     if (!data[key]) return false

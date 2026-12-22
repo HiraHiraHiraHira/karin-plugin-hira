@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-21
+
+### Security
+
+- **阻断 `#下载音乐`/`#语音`/`#高清语音` 重定向 SSRF**：`downloadFile` 新增 `validatePublic` 手动重定向逐跳公网地址校验与跨源剥离 `Cookie`/`Authorization`，不受信任的引用音乐卡片音频不再直接透传给协议端 `segment.record()` 拉取。
+- **阻断解析器与卡片渲染本地文件读取**：`generalApis`、贴吧分享卡及解析控制器出口强制过滤非 `http(s)://` 媒体/封面/头像地址；`musicListCard` 与 `resolverCards` 禁止 `file://`；`urlSafety` 补齐 Teredo (`2001::/32`) 与 IPv4-translated (`::ffff:0:0:0/96`) 拦截并在异常早退时取消未读流。
+- **阻断小红书/抖音短链跳转 Cookie 外泄**：短链展开后强制校验目标域名属于平台白名单再携带 Cookie 或抓取 SSR 页面；`resolveRedirectUrl` 跨源重定向自动剥离 `Cookie`/`Authorization`。
+- **修复 WebUI 配置接口原型链污染**：`unflattenConfig` / `deepMerge` 过滤 `__proto__` / `constructor` / `prototype` 并改用 `Object.hasOwn`；修复 `POST /api/hira/v1/config/:module` 点分路径补丁不展开与整数字段允许小数落盘问题，移除 Karin `authMiddleware` 不放行的冗余 `PUT` 路由，并补齐完整 HTTP 路由单测。
+
+### Fixed
+
+- **防刷屏修复 4 项逻辑与资源缺陷**：跨 Bot 去重改按 `selfId` 次数计数，单/多 Bot 下连发同一张图均不再绕过检测或双倍计数；图片类规则仅在 `images > 0` 时判定，不再在冷却结束后把普通文字误报成刷图；`prune()` 保留仍在冷却期内的长文/图片桶；`antispam-events.jsonl` 跳过冷却期写入并在 5 MiB 自动轮转。
+- **表情包修复接线、内存与冷却体验**：补全 `src/setup.ts` 缺失的 `./apps/meme` 导入；为 `recentHistory` / `cooldownTimestamps` 增加上限与过期清理、合并冷缓存并发拉取并加 `maxBytes` 字节上限与同分类并发防重入；搜不到图或图源失败不再误扣冷却；收紧 `githubRepoPattern` 校验。
+- **高频命令与协议端修复**：`#下载音乐 <序号>` 真正按序号选歌、按 UTF-8 字节截断超长文件名、用独立临时文件名消除并发删文件竞态，并拦截网易云 404 HTML 错误页与 `cardOnly` 无直链歌曲；`mediaRetry` 本地兜底统一输出 `file://`（修复 Milky/Yogurt 必挂）、解析转发传递代理、改用封面体积上限并共享全局 4 并发；B站视频/音轨支持主 CDN 403/567 自动回退 `backupUrl`；微博预览卡同步内联防盗链头像；`#Hira更新` 增加并发互斥锁、多主人/群通知多 `messageId` 回复匹配、收紧回复触发词防止“先别更新”误触并阻止命中后二次透传；群开关存储损坏 JSON 时拒绝空覆盖并支持首尾空白裁剪；`http` 的 axios 分支改为流式限流防 OOM 且不重试确定性体积超限。
+
+### Added & Changed
+
+- **WebUI 全量配置补齐与表单体验修复**：在 `MusicConfigPage` 补齐缺失的 26 项配置（`music.card.*`、`music.bilibili.*`、`music.api.aggregator*`），并将 `customPage.test.ts` 升级为动态遍历全量 `defaultConfig` 叶子路径；修复 `<Select>` 不显示校验报错、顶部新增可点击跳转的校验错误摘要与 Tab 红点角标、修复小数/清空输入吞点跳零、统一 `deeplxApi` 掩码校验、防止重复提交与未保存关闭提示、桌面端浮动操作栏防遮挡。
+- **状态/帮助与文档真相同步**：`#Hira状态` 补齐表情包、防刷屏与更新推送展示并支持 `statusCommand` 动态复检；修正 `#Hira帮助`、`README.md` 与 `docs/deploy-migration.md`（修正配置备份路径为 `$KARIN/@karinjs/karin-plugin-hira/config/`）。
+- **近期已合并功能补记**：随机/关键词检索表情包（15 个分类与自建图库）、群防刷屏提醒（含 Bot 白名单与合并转发跳过）、点歌黑胶展架卡片、B站链接/BV 直接点歌与播放记忆、上游更新推送去重与群推送配置、以及 Shift-Left 静态护栏。
+
 ## 2026-11-24
 
 ### Added
@@ -100,7 +121,7 @@
 - 语音：普通语音下载后转 SILK 真语音条（任何 OneBot 端可播），高清语音保留原音质直传，失败自动降级 SILK。
 - 歌词：以合并转发发送完整歌词（去时间轴 + 原始 LRC），不再截断 1800 字，网易云附带翻译歌词。
 - 点歌列表默认每页 10 → 20。
-- AI 总结：新增自动触发域名 `ai.autoSummaryDomains`（默认微信/arxiv/sspai/chinadaily/知乎/github/v2ex），结构化提示词，正文上限 12000 → 50000 字，抓取 3 次重试，输出改为合并转发；权限由 owner/admin 放开到群成员（保留 3 次/5 分钟限流与全局并发 2）。
+- AI 总结：新增自动触发域名 `ai.autoSummaryDomains`（默认微信/arxiv/sspai/chinadaily/知乎/github/v2ex），结构化提示词，正文上限 12000 → 50000 字，抓取 3 次重试，输出改为合并转发；手动 `#总结一下` 限 owner/admin，自动域名触发对群成员开放（保留 3 次/5 分钟限流与全局并发 2）。
 - 翻译/轻量默认接口变更：`translate.tencentApi` 默认 transmart，`light.buyerShowApis`/`light.tiredApis` 默认换新源。
 
 ### Added

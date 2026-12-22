@@ -299,11 +299,14 @@ const tiebaApiUrls = (tid: string) => [
   `https://api.obfs.dev/api/tieba/post?tid=${encodeURIComponent(tid)}`
 ]
 
+const isHttpUrl = (value: string | undefined): value is string => Boolean(value && /^https?:\/\//i.test(value.trim()))
+
 const normalizeTiebaShareCard = (url: string, shareMeta?: ShareCardMeta): ResolvedPost | undefined => {
   if (!shareMeta) return undefined
   const title = shareMeta.title || '贴吧帖子'
   const description = shareMeta.desc || ''
-  const preview = shareMeta.preview
+  const preview = isHttpUrl(shareMeta.preview) ? shareMeta.preview.trim() : undefined
+  const jumpUrl = isHttpUrl(shareMeta.jumpUrl) ? shareMeta.jumpUrl.trim() : undefined
   if (!shareMeta.title && !description && !preview) return undefined
 
   const contentBlocks: RichContentBlock[] = [
@@ -316,7 +319,7 @@ const normalizeTiebaShareCard = (url: string, shareMeta?: ShareCardMeta): Resolv
     displayName: '贴吧',
     title,
     description,
-    pageUrl: shareMeta.jumpUrl || url,
+    pageUrl: jumpUrl || url,
     videos: [],
     images: preview ? [preview] : [],
     extras: {
@@ -364,5 +367,5 @@ export const resolveTieba = async (url: string, generalApis: string[], shareMeta
   const shareResult = normalizeTiebaShareCard(url, shareMeta)
   if (shareResult) return shareResult
 
-  return resolveByGeneralApis('贴吧', url, generalApis)
+  return resolveByGeneralApis('贴吧', url, generalApis, { platform: 'tieba', pageUrl: url })
 }

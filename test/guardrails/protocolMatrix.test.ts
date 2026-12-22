@@ -178,6 +178,14 @@ describe('protocol adapter contract matrix (OneBot/NapCat vs Milky)', () => {
         expect(reply.mock.calls[0]?.[0]).toMatchObject({ type: 'record', file: 'file://C:/temp/voice.mp3' })
         expect(reply.mock.calls[1]?.[0]).toMatchObject({ type: 'record', file: samplePlayable.audioUrl })
         expect(reply).toHaveBeenCalledTimes(3)
+
+        // Untrusted quoted card (validatePublic: true) must NOT fall back to segment.record(audioUrl) or sendMusicCard
+        reply.mockReset()
+        mocks.sendOidbMusicCard.mockClear()
+        await replyVoiceFileOrAudio(event, { ...samplePlayable, validatePublic: true }, undefined)
+        expect(reply).toHaveBeenCalledTimes(1)
+        expect(typeof reply.mock.calls[0]?.[0]).toBe('string')
+        expect(mocks.sendOidbMusicCard).not.toHaveBeenCalled()
       }
     )
 

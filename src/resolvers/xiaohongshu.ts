@@ -168,13 +168,20 @@ export const resolveXiaohongshu = async (url: string, cookie = ''): Promise<Reso
   logResolverStage({ platform: 'xiaohongshu', stage: 'cookie', ok: Boolean(cookie), cookie })
   if (!cookie) return failure('需要在 resolver.yaml 配置 xiaohongshu Cookie')
 
+  const isShortLink = matchesHost(hostnameOf(url), xhsShortHosts)
   let finalUrl = url
   try {
     finalUrl = await expandShortUrl(url)
     logResolverStage({ platform: 'xiaohongshu', stage: 'prepare', ok: true, url: finalUrl })
   } catch {
-    finalUrl = url
     logResolverStage({ platform: 'xiaohongshu', stage: 'prepare', ok: false, reason: 'short url expand failed', url })
+    if (isShortLink) return failure('小红书短链展开失败，请稍后重试')
+    finalUrl = url
+  }
+
+  if (!matchesHost(hostnameOf(finalUrl), 'xiaohongshu.com')) {
+    logResolverStage({ platform: 'xiaohongshu', stage: 'match', ok: false, reason: 'unexpected redirect host', url: finalUrl })
+    return failure('小红书短链跳转到了非小红书域名')
   }
 
   if (!extractXiaohongshuNoteId(finalUrl)) {

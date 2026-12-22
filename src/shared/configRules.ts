@@ -28,6 +28,8 @@ export type ConfigNumberRule = {
   path: HiraConfigNumberPath
   min: number
   max: number
+  /** 默认 true：要求保存的数值为整数，避免如 pageSize=2.5 落盘 */
+  integer?: boolean
   /** WebUI 表单展示的人类可读单位提示（如分钟/MiB），缺省回退到通用范围提示 */
   webMessage?: string
 }
@@ -50,7 +52,7 @@ export type ConfigPathIssue = {
 }
 
 const MiB = 1024 * 1024
-const githubRepoPattern = /^[^/\s]+\/[^/\s]+$/
+const githubRepoPattern = /^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/
 
 export const configNumberRules: readonly ConfigNumberRule[] = [
   { path: 'app.updateNotify.intervalHours', min: 1, max: 168 },
@@ -99,7 +101,7 @@ export const memeSearchSourceTypes = ['github_tree', 'owo'] as const
 export const configUrlRules: readonly ConfigUrlRule[] = [
   { path: 'music.api.neteaseBaseUrl' },
   { path: 'music.api.qqTempApi' },
-  { path: 'music.api.aggregatorUrl' },
+  { path: 'music.api.aggregatorUrl', allowEmpty: true },
   { path: 'music.card.ark.apiUrl' },
   { path: 'resolver.proxy', allowEmpty: true, allowCredentials: true },
   { path: 'resolver.generalApis', allowEmpty: true },

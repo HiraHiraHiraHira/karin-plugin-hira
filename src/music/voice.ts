@@ -50,7 +50,9 @@ export const transcodePlayableToVoice = async (playable: MusicPlayable, options:
     await downloadFile({
       url: playable.audioUrl,
       output: paths.source,
-      maxBytes: Config.runtime.maxAudioFileSizeBytes
+      maxBytes: Config.runtime.maxAudioFileSizeBytes,
+      validatePublic: playable.validatePublic,
+      rejectTextResponse: true
     })
 
     try {

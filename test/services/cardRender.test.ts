@@ -161,6 +161,29 @@ describe('cardRender', () => {
     expect(html).toContain('vinyl-disc')
   })
 
+  it('blocks file:// and javascript: cover/avatar urls in music and resolver preview cards', () => {
+    const musicHtml = buildMusicListCardHtml([
+      { title: '晴天', artists: '周杰伦', coverUrl: 'file:///etc/passwd' }
+    ], 1, 1, { coverUrl: 'file:///etc/passwd' })
+    expect(musicHtml).not.toContain('file:///etc/passwd')
+
+    const resolverHtml = buildResolverPreviewCardHtml({
+      platform: 'tieba',
+      displayName: '贴吧',
+      title: '测试',
+      pageUrl: 'https://tieba.baidu.com/p/1',
+      videos: [],
+      images: ['file:///etc/hosts'],
+      extras: {
+        coverUrl: 'file:///etc/passwd',
+        authorAvatar: 'javascript:alert(1)'
+      }
+    })
+    expect(resolverHtml).not.toContain('file:///etc/passwd')
+    expect(resolverHtml).not.toContain('file:///etc/hosts')
+    expect(resolverHtml).not.toContain('javascript:alert(1)')
+  })
+
   it('builds status cards for derivative status-like replies', () => {
     const html = buildStatusCardHtml({
       title: '运行状态',

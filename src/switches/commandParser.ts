@@ -35,7 +35,7 @@ export const switchCommandReg = new RegExp(`^#${switchBody}$`, 'i')
  */
 export const notSwitchCommandSource = `(?!#${switchBody}$)`
 
-export const isSwitchCommand = (message: string) => switchCommandReg.test(message)
+export const isSwitchCommand = (message: string) => switchCommandReg.test(message.trim())
 
 /** `#群477640404 点歌关闭`：私聊里远程操作别的群 */
 const groupPrefixReg = /^#\s*群\s*(\d{5,})\s*/
@@ -72,9 +72,10 @@ const resolveModuleId = (word: string) => {
 }
 
 export const parseSwitchCommand = (message: string): SwitchCommand => {
-  if (!switchCommandReg.test(message)) return { type: 'none' }
+  const trimmed = message.trim()
+  if (!switchCommandReg.test(trimmed)) return { type: 'none' }
 
-  const { rest, groupId } = stripPrefix(message)
+  const { rest, groupId } = stripPrefix(trimmed)
   if (!rest) return { type: 'none' }
 
   if (/^(?:开关|状态)$/i.test(rest)) return { type: 'status', groupId }

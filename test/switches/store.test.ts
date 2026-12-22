@@ -205,4 +205,15 @@ describe('群级功能开关存储', () => {
     expect(store.setAllModules('1000', '555', true, '42')).toBe(true)
     expect(store.setAllModules('1000', '555', true, '42')).toBe(false)
   })
+
+  it('配置文件损坏时拒绝写回覆盖，防止清空其他群的开关配置', async () => {
+    reset()
+    const store = await import('@/switches/store')
+    fs.mkdirSync(path.dirname(dataFile), { recursive: true })
+    fs.writeFileSync(dataFile, '{corrupt json', 'utf8')
+
+    expect(() => store.applySwitchChanges('1000', '555', [{ moduleId: 'music', enabled: false }]))
+      .toThrow('阻止覆盖')
+    expect(fs.readFileSync(dataFile, 'utf8')).toBe('{corrupt json')
+  })
 })

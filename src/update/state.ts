@@ -49,22 +49,54 @@ export const lockNotifiedVersion = async (remoteVersion: string) => {
   }
 }
 
+const MAX_STORED_NOTICE_MSG_IDS = 30
+
 export const storeUpdateNoticeMessageId = async (messageId: string) => {
+  await storeUpdateNoticeMessageIds([messageId])
+}
+
+export const storeUpdateNoticeMessageIds = async (messageIds: readonly unknown[]) => {
   try {
-    await db.set(UPDATE_MSGID_KEY, messageId)
+    const unique = Array.from(
+      new Set(
+        messageIds
+          .map(id => (typeof id === 'string' || typeof id === 'number') ? String(id).trim() : '')
+          .filter(Boolean)
+      )
+    ).slice(0, MAX_STORED_NOTICE_MSG_IDS)
+    if (unique.length === 0) return
+    // 单条时沿用纯字符串存储保持兼容，多条（多主人/群通知）序列化为 JSON 数组
+    await db.set(UPDATE_MSGID_KEY, unique.length === 1 ? unique[0] : JSON.stringify(unique))
   } catch (error) {
     logger.warn(`[Hira-更新] 记录通知消息 ID 失败：${errorMessage(error)}`)
   }
 }
 
-export const readUpdateNoticeMessageId = async (): Promise<string | undefined> => {
+export const readUpdateNoticeMessageIds = async (): Promise<string[]> => {
   try {
-    const msgId = await db.get(UPDATE_MSGID_KEY)
-    return typeof msgId === 'string' && msgId ? msgId : undefined
+    const raw = await db.get(UPDATE_MSGID_KEY)
+    if (typeof raw !== 'string' || !raw) return []
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+        }
+      } catch {
+        // 非合法 JSON 时退回按单个 ID 匹配
+      }
+    }
+    return [trimmed]
   } catch (error) {
     logger.warn(`[Hira-更新] 读取通知消息 ID 失败：${errorMessage(error)}`)
-    return undefined
+    return []
   }
+}
+
+export const readUpdateNoticeMessageId = async (): Promise<string | undefined> => {
+  const ids = await readUpdateNoticeMessageIds()
+  return ids[0]
 }
 
 export const isScheduledCheckDue = async (intervalHours: number) => {

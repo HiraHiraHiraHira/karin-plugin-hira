@@ -12,7 +12,11 @@ const IMAGE_EXTENSIONS = new Set(['.gif', '.png', '.jpg', '.jpeg', '.webp'])
 const IMAGE_URL_KEYS = ['imgurls', 'imgurl', 'images', 'urls', 'url', 'image', 'pic']
 const CONTAINER_KEYS = ['data', 'result', 'list']
 const MAX_HISTORY_PER_KEY = 40
+const MAX_HISTORY_KEYS = 500
+const MAX_COOLDOWN_KEYS = 1000
 const MAX_CONCURRENT_JSON_FETCH = 6
+const MAX_INDEX_BYTES = 10 * 1024 * 1024
+const MAX_JSON_SOURCE_BYTES = 2 * 1024 * 1024
 
 type CacheEntry<T> = {
   expiresAt: number
@@ -26,15 +30,25 @@ export type MemeSearchItem = {
 }
 
 const githubTreeCache = new Map<string, CacheEntry<string[]>>()
+const inFlightGithubTrees = new Map<string, Promise<string[]>>()
 const owoIndexCache = new Map<string, CacheEntry<MemeSearchItem[]>>()
+const inFlightOwoIndexes = new Map<string, Promise<MemeSearchItem[]>>()
 const recentHistory = new Map<string, string[]>()
 const cooldownTimestamps = new Map<string, number>()
 
 export const clearMemeCaches = () => {
   githubTreeCache.clear()
+  inFlightGithubTrees.clear()
   owoIndexCache.clear()
+  inFlightOwoIndexes.clear()
   recentHistory.clear()
   cooldownTimestamps.clear()
+}
+
+const pruneExpiredCache = <T>(cache: Map<string, CacheEntry<T>>, now: number) => {
+  for (const [key, entry] of cache) {
+    if (entry.expiresAt <= now) cache.delete(key)
+  }
 }
 
 const getCacheTtlMs = () => Math.max(1, Config.meme.cacheTtlHours) * 60 * 60 * 1000
@@ -91,35 +105,48 @@ const fetchGithubTreePaths = async (repo: string, branch: string): Promise<strin
   const cached = githubTreeCache.get(key)
   if (cached && cached.expiresAt > now) return cached.value
 
-  const apiUrl = `https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`
-  const payload = await fetchJson<unknown>(apiUrl, {
-    headers: { Accept: 'application/vnd.github+json' },
-    timeoutMs: 20_000
+  const existing = inFlightGithubTrees.get(key)
+  if (existing) return existing
+
+  const request = (async () => {
+    const apiUrl = `https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`
+    const payload = await fetchJson<unknown>(apiUrl, {
+      headers: { Accept: 'application/vnd.github+json' },
+      timeoutMs: 20_000,
+      maxBytes: MAX_INDEX_BYTES
+    })
+
+    if (!payload || typeof payload !== 'object') {
+      throw new Error(`GitHub 图库 ${key} 返回格式异常`)
+    }
+    const record = payload as { truncated?: unknown, tree?: unknown }
+    if (record.truncated === true) {
+      logger.warn(`[karin-plugin-hira] GitHub 图库 ${key} 目录树被截断，将仅使用已返回条目`)
+    }
+    if (!Array.isArray(record.tree)) {
+      throw new Error(`GitHub 图库 ${key} 缺少 tree 字段`)
+    }
+
+    const paths = record.tree
+      .filter((entry): entry is { type: string, path: string } => (
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        (entry as { type?: unknown }).type === 'blob' &&
+        typeof (entry as { path?: unknown }).path === 'string'
+      ))
+      .map(entry => entry.path)
+      .filter(isImagePath)
+
+    const fetchedAt = Date.now()
+    pruneExpiredCache(githubTreeCache, fetchedAt)
+    githubTreeCache.set(key, { expiresAt: fetchedAt + getCacheTtlMs(), value: paths })
+    return paths
+  })().finally(() => {
+    inFlightGithubTrees.delete(key)
   })
 
-  if (!payload || typeof payload !== 'object') {
-    throw new Error(`GitHub 图库 ${key} 返回格式异常`)
-  }
-  const record = payload as { truncated?: unknown, tree?: unknown }
-  if (record.truncated === true) {
-    logger.warn(`[karin-plugin-hira] GitHub 图库 ${key} 目录树被截断，将仅使用已返回条目`)
-  }
-  if (!Array.isArray(record.tree)) {
-    throw new Error(`GitHub 图库 ${key} 缺少 tree 字段`)
-  }
-
-  const paths = record.tree
-    .filter((entry): entry is { type: string, path: string } => (
-      Boolean(entry) &&
-      typeof entry === 'object' &&
-      (entry as { type?: unknown }).type === 'blob' &&
-      typeof (entry as { path?: unknown }).path === 'string'
-    ))
-    .map(entry => entry.path)
-    .filter(isImagePath)
-
-  githubTreeCache.set(key, { expiresAt: now + getCacheTtlMs(), value: paths })
-  return paths
+  inFlightGithubTrees.set(key, request)
+  return request
 }
 
 const matchesPrefixes = (filePath: string, prefixes: readonly string[]) => {
@@ -141,47 +168,59 @@ const fetchOwoIndex = async (sourceName: string, url: string): Promise<MemeSearc
   const cached = owoIndexCache.get(url)
   if (cached && cached.expiresAt > now) return cached.value
 
-  const payload = await fetchJson<unknown>(url, { timeoutMs: 20_000 })
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error(`OwO 索引 ${sourceName} 返回格式异常`)
-  }
+  const existing = inFlightOwoIndexes.get(url)
+  if (existing) return existing
 
-  const items: MemeSearchItem[] = []
-  for (const [groupName, groupValue] of Object.entries(payload as Record<string, unknown>)) {
-    if (!groupValue || typeof groupValue !== 'object') continue
-    const group = groupValue as { type?: unknown, container?: unknown }
-    if (group.type !== 'image' || !Array.isArray(group.container)) continue
-    for (const entry of group.container) {
-      if (!entry || typeof entry !== 'object') continue
-      const record = entry as { icon?: unknown, text?: unknown }
-      if (typeof record.icon !== 'string') continue
-      const imageUrl = extractImgSrc(record.icon)
-      if (!imageUrl) continue
-      let pathname = ''
-      try {
-        pathname = new URL(imageUrl).pathname
-      } catch {
-        continue
-      }
-      if (!isImagePath(pathname)) continue
-      const text = typeof record.text === 'string' ? record.text.trim() : ''
-      const rawFileName = pathname.split('/').pop() ?? ''
-      let fileName = rawFileName
-      try {
-        fileName = decodeURIComponent(rawFileName)
-      } catch {
-        // 保留原始文件名，避免坏编码导致整个索引解析中断
-      }
-      items.push({
-        url: imageUrl,
-        label: [groupName, text || fileName].filter(Boolean).join(' '),
-        source: sourceName
-      })
+  const request = (async () => {
+    const payload = await fetchJson<unknown>(url, { timeoutMs: 20_000, maxBytes: MAX_INDEX_BYTES })
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error(`OwO 索引 ${sourceName} 返回格式异常`)
     }
-  }
 
-  owoIndexCache.set(url, { expiresAt: now + getCacheTtlMs(), value: items })
-  return items
+    const items: MemeSearchItem[] = []
+    for (const [groupName, groupValue] of Object.entries(payload as Record<string, unknown>)) {
+      if (!groupValue || typeof groupValue !== 'object') continue
+      const group = groupValue as { type?: unknown, container?: unknown }
+      if (group.type !== 'image' || !Array.isArray(group.container)) continue
+      for (const entry of group.container) {
+        if (!entry || typeof entry !== 'object') continue
+        const record = entry as { icon?: unknown, text?: unknown }
+        if (typeof record.icon !== 'string') continue
+        const imageUrl = extractImgSrc(record.icon)
+        if (!imageUrl) continue
+        let pathname = ''
+        try {
+          pathname = new URL(imageUrl).pathname
+        } catch {
+          continue
+        }
+        if (!isImagePath(pathname)) continue
+        const text = typeof record.text === 'string' ? record.text.trim() : ''
+        const rawFileName = pathname.split('/').pop() ?? ''
+        let fileName = rawFileName
+        try {
+          fileName = decodeURIComponent(rawFileName)
+        } catch {
+          // 保留原始文件名，避免坏编码导致整个索引解析中断
+        }
+        items.push({
+          url: imageUrl,
+          label: [groupName, text || fileName].filter(Boolean).join(' '),
+          source: sourceName
+        })
+      }
+    }
+
+    const fetchedAt = Date.now()
+    pruneExpiredCache(owoIndexCache, fetchedAt)
+    owoIndexCache.set(url, { expiresAt: fetchedAt + getCacheTtlMs(), value: items })
+    return items
+  })().finally(() => {
+    inFlightOwoIndexes.delete(url)
+  })
+
+  inFlightOwoIndexes.set(url, request)
+  return request
 }
 
 const fetchJsonSourceUrls = async (url: string, count: number): Promise<string[]> => {
@@ -190,7 +229,7 @@ const fetchJsonSourceUrls = async (url: string, count: number): Promise<string[]
   for (let offset = 0; offset < times && results.size < count; offset += MAX_CONCURRENT_JSON_FETCH) {
     const batchSize = Math.min(MAX_CONCURRENT_JSON_FETCH, times - offset)
     const settled = await Promise.allSettled(
-      Array.from({ length: batchSize }, () => fetchJson<unknown>(url, { timeoutMs: 15_000 }))
+      Array.from({ length: batchSize }, () => fetchJson<unknown>(url, { timeoutMs: 15_000, maxBytes: MAX_JSON_SOURCE_BYTES }))
     )
     for (const item of settled) {
       if (item.status !== 'fulfilled') continue
@@ -237,7 +276,13 @@ const pickWithoutRecentRepeats = (candidates: readonly string[], count: number, 
   const picked = [...fresh, ...stale].slice(0, count)
 
   const nextHistory = [...picked, ...(recentHistory.get(historyKey) ?? [])].slice(0, MAX_HISTORY_PER_KEY)
+  recentHistory.delete(historyKey)
   recentHistory.set(historyKey, nextHistory)
+  while (recentHistory.size > MAX_HISTORY_KEYS) {
+    const oldest = recentHistory.keys().next().value
+    if (oldest === undefined) break
+    recentHistory.delete(oldest)
+  }
   return picked
 }
 
@@ -255,12 +300,28 @@ export const checkMemeCooldown = (scopeKey: string, categoryId: string): number 
   const last = cooldownTimestamps.get(key)
   if (!last) return 0
   const remainingMs = cooldownSeconds * 1000 - (Date.now() - last)
-  return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0
+  if (remainingMs <= 0) {
+    cooldownTimestamps.delete(key)
+    return 0
+  }
+  return Math.ceil(remainingMs / 1000)
 }
 
 export const recordMemeCooldown = (scopeKey: string, categoryId: string) => {
-  if (Config.meme.cooldownSeconds <= 0) return
-  cooldownTimestamps.set(`${scopeKey}:${categoryId}`, Date.now())
+  const cooldownMs = Config.meme.cooldownSeconds * 1000
+  if (cooldownMs <= 0) return
+  const now = Date.now()
+  const key = `${scopeKey}:${categoryId}`
+  cooldownTimestamps.delete(key)
+  cooldownTimestamps.set(key, now)
+  if (cooldownTimestamps.size > MAX_COOLDOWN_KEYS) {
+    for (const [entryKey, ts] of cooldownTimestamps) {
+      if (now - ts >= cooldownMs || cooldownTimestamps.size > MAX_COOLDOWN_KEYS) {
+        cooldownTimestamps.delete(entryKey)
+      }
+      if (cooldownTimestamps.size <= MAX_COOLDOWN_KEYS) break
+    }
+  }
 }
 
 export const getRandomMemeImages = async (
@@ -313,7 +374,7 @@ export const searchMemeImages = async (
   count: number,
   scopeKey = 'global'
 ): Promise<string[]> => {
-  const tokens = keyword.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const tokens = Array.from(new Set(keyword.trim().toLowerCase().split(/\s+/).filter(Boolean))).sort()
   if (tokens.length === 0) return []
 
   const cdnBase = Config.meme.githubCdnBase
