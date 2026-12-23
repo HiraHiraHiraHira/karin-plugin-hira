@@ -4,7 +4,8 @@ import path from 'node:path'
 import { getAllBotID, hooks, logger, segment, type GroupMessage } from 'node-karin'
 import { karinPathBase } from 'node-karin/root'
 
-import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, isSelfAllowed, messageSignature, type AntispamVerdict } from '@/antispam/service'
+import { resetImageSizeCache, resolveImageDimensions, type ImageSizeElement } from '@/antispam/imageSize'
+import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, isSelfAllowed, isSmallImage, messageSignature, type AntispamRule, type AntispamVerdict } from '@/antispam/service'
 import { Config } from '@/config'
 import { Root } from '@/root'
 import { groupIdOf, isAdminOrMaster, isGroupMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
@@ -26,6 +27,7 @@ const maxEventFileBytes = 5 * 1024 * 1024
 export const resetAntispamRuntime = () => {
   tracker.reset()
   recentMessages.clear()
+  resetImageSizeCache()
 }
 
 const isDuplicate = (fingerprint: string, selfId: string, now: number) => {
@@ -120,19 +122,21 @@ export const handleAntispam = async (e: GroupMessage) => {
   // 合并转发（含 Milky 适配器摊平成的多 image 段）不算刷屏
   if (hasForwardElements(e.elements)) return
 
-  const images = countImageElements(e.elements)
+  const rawImages = countImageElements(e.elements)
   const textLength = countTextLength(e.elements)
   // QQ 会把超长文本转成 longMsg 元素（只有 id 没有正文），这种一律按长文处理
   const longMessage = e.elements?.some(element => element.type === 'longMsg') ?? false
   const effectiveTextLength = longMessage && antispam.textThreshold > 0
     ? Math.max(textLength, antispam.textThreshold)
     : textLength
-  if (images === 0 && effectiveTextLength === 0) return
+  if (rawImages === 0 && effectiveTextLength === 0) return
 
   const now = Date.now()
   const signature = messageSignature(e.elements)
   if (signature && isDuplicate(`${groupId}:${senderId}:${signature}`, String(e.selfId ?? ''), now)) return
-  const verdict = tracker.record(`${groupId}:${senderId}`, { images, textLength: effectiveTextLength }, now, {
+
+  const key = `${groupId}:${senderId}`
+  const rule: AntispamRule = {
     mode: antispam.mode,
     threshold: antispam.threshold,
     burstSeconds: antispam.burstSeconds,
@@ -140,7 +144,34 @@ export const handleAntispam = async (e: GroupMessage) => {
     windowSeconds: antispam.windowSeconds,
     windowThreshold: antispam.windowThreshold,
     cooldownSeconds: antispam.cooldownSeconds
-  })
+  }
+
+  let images = rawImages
+  let smallImages = 0
+  const preview = tracker.preview(key, { images: rawImages, textLength: effectiveTextLength }, now, rule)
+  // 仅在候选即将命中图片规则时才解析小图尺寸，避免对日常消息发额外请求
+  if (preview.hit && preview.rule !== 'text' && antispam.smallImageMaxSide > 0 && rawImages > 0) {
+    const imageElements: ImageSizeElement[] = []
+    for (const element of e.elements ?? []) {
+      if (element?.type === 'image') imageElements.push(element as ImageSizeElement)
+    }
+    const dimensions = await Promise.all(imageElements.map(element => resolveImageDimensions(element)))
+    let normalImages = 0
+    for (const dims of dimensions) {
+      if (isSmallImage(dims, antispam.smallImageMaxSide)) {
+        smallImages += 1
+      } else {
+        normalImages += 1
+      }
+    }
+    images = normalImages
+  }
+
+  const verdict = tracker.record(key, { images, textLength: effectiveTextLength }, now, rule)
+  // 原先仅靠小图凑数命中时清空该桶，避免小图占着连发/窗口计数导致后续误报；冷却期内不动
+  if (preview.hit && !verdict.hit && !preview.cooling && !tracker.isCooling(key, now)) {
+    tracker.reset(key)
+  }
 
   if (!verdict.hit) return
   // 冷却期内的重复刷屏不再高频写盘，降低磁盘与同步 I/O 压力
@@ -153,6 +184,8 @@ export const handleAntispam = async (e: GroupMessage) => {
     userId: senderId,
     name: e.sender?.name ?? '',
     images,
+    rawImages,
+    smallImages,
     textLength,
     longMessage,
     mode: antispam.mode,

@@ -77,6 +77,7 @@ export const configNumberRules: readonly ConfigNumberRule[] = [
   { path: 'meme.cacheTtlHours', min: 1, max: 168 },
   { path: 'translate.timeoutSeconds', min: 1, max: 120 },
   { path: 'antispam.threshold', min: 1, max: 50 },
+  { path: 'antispam.smallImageMaxSide', min: 0, max: 2000 },
   { path: 'antispam.burstSeconds', min: 0, max: 60 },
   { path: 'antispam.textThreshold', min: 0, max: 5000 },
   { path: 'antispam.windowSeconds', min: 10, max: 86400 },

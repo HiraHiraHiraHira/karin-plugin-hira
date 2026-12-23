@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, isSelfAllowed, messageSignature, parseSelfIds, type AntispamRule } from '@/antispam/service'
+import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, imageIdentity, isSelfAllowed, isSmallImage, messageSignature, parseSelfIds, type AntispamRule } from '@/antispam/service'
 
 const baseRule: AntispamRule = {
   mode: 'single',
@@ -244,6 +244,70 @@ describe('Bot 账号白名单', () => {
     expect(isSelfAllowed('3133320859', '3407107867')).toBe(false)
     expect(isSelfAllowed('3133320859', '3407107867, 3133320859')).toBe(true)
     expect(isSelfAllowed(undefined, '3407107867')).toBe(false)
+  })
+})
+
+describe('AntispamTracker preview 纯函数', () => {
+  it('preview 不创建桶、不写入计数、也不触发冷却，与后续 record 判定一致', () => {
+    const tracker = new AntispamTracker()
+    const rule: AntispamRule = { ...baseRule, mode: 'both', threshold: 4, burstSeconds: 3, windowThreshold: 6 }
+
+    const firstPreview = tracker.preview('g:u', metric(4), at(0), rule)
+    expect(firstPreview.hit).toBe(true)
+    expect(firstPreview.rule).toBe('single')
+    expect(firstPreview.fire).toBe(true)
+    expect(firstPreview.cooling).toBe(false)
+    expect(tracker.size).toBe(0)
+
+    const recorded = tracker.record('g:u', metric(4), at(0), rule)
+    expect(recorded).toEqual(firstPreview)
+    expect(tracker.size).toBe(1)
+
+    // 冷却期内 preview 同样只读返回 cooling=true, fire=false
+    const coolingPreview = tracker.preview('g:u', metric(5), at(10), rule)
+    expect(coolingPreview.hit).toBe(true)
+    expect(coolingPreview.cooling).toBe(true)
+    expect(coolingPreview.fire).toBe(false)
+  })
+
+  it('连发与窗口累计下 preview 与 record 计数一致且不污染已有桶', () => {
+    const tracker = new AntispamTracker()
+    const rule: AntispamRule = { ...baseRule, mode: 'both', threshold: 4, burstSeconds: 3, windowThreshold: 6 }
+    tracker.record('g:u', metric(2), at(0), rule)
+
+    const burstPreview = tracker.preview('g:u', metric(2), at(1), rule)
+    expect(burstPreview.hit).toBe(true)
+    expect(burstPreview.rule).toBe('burst')
+    expect(burstPreview.burstCount).toBe(4)
+
+    // 多次调用 preview 不累计
+    const burstPreviewAgain = tracker.preview('g:u', metric(2), at(1), rule)
+    expect(burstPreviewAgain).toEqual(burstPreview)
+
+    // 真正 record 时依然只算 2 + 2 = 4 并正常触发
+    const recorded = tracker.record('g:u', metric(2), at(1), rule)
+    expect(recorded).toEqual(burstPreview)
+  })
+})
+
+describe('isSmallImage 与 imageIdentity', () => {
+  it('按短边口径判定小图，无尺寸或上限为 0 时按正常图算', () => {
+    expect(isSmallImage({ width: 480, height: 270 }, 300)).toBe(true)
+    expect(isSmallImage({ width: 270, height: 480 }, 300)).toBe(true)
+    expect(isSmallImage({ width: 300, height: 300 }, 300)).toBe(true)
+    expect(isSmallImage({ width: 301, height: 301 }, 300)).toBe(false)
+    expect(isSmallImage({ width: 1280, height: 720 }, 300)).toBe(false)
+    expect(isSmallImage(null, 300)).toBe(false)
+    expect(isSmallImage(undefined, 300)).toBe(false)
+    expect(isSmallImage({ width: 480, height: 270 }, 0)).toBe(false)
+  })
+
+  it('imageIdentity 按 md5 / fid / file / url 提取稳定标识', () => {
+    expect(imageIdentity({ md5: 'M1', fid: 'F1', file: 'https://a/b?fileid=X' })).toBe('M1')
+    expect(imageIdentity({ fid: 'F1', file: 'https://a/b?fileid=X' })).toBe('F1')
+    expect(imageIdentity({ file: 'https://x/download?fileid=ABC&rkey=111' })).toBe('ABC')
+    expect(imageIdentity({ url: 'https://x/download?fileid=DEF&rkey=222' })).toBe('DEF')
+    expect(imageIdentity({ file: '' })).toBe('')
   })
 })
 

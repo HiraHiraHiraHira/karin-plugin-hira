@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-23
+
+### Added
+
+- **防刷屏提醒识别并忽略小尺寸图片**：新增 `antispam.smallImageMaxSide`（默认 `300`，范围 `0~2000`，`0` 关闭），宽或高任一不超过上限的小图（如 480×270 动图）不计入刷屏张数，取不到尺寸时按正常图计。尺寸读取按协议端自带 `width`/`height`（Milky 零请求）→ 进程内缓存 → 仅在候选即将命中图片刷屏时按需发起 4KB `Range` 请求解析 GIF/PNG/JPEG/WebP 文件头；事件落盘新增 `rawImages` 与 `smallImages` 字段，同步更新 WebUI 配置页、`#Hira帮助` 与 README 说明。
+
 ## 2026-12-21
 
 ### Security

@@ -184,6 +184,8 @@ export type AntispamConfig = {
   mode: AntispamMode
   /** 单条消息图片数达到多少张算刷屏 */
   threshold: number
+  /** 小图短边上限（px）：宽或高任一 <= 该值视为小图，不计入刷屏张数；0 表示关闭过滤 */
+  smallImageMaxSide: number
   /** 连发合并间隔（秒）：多选发图被拆成多条单图消息时按这个间隔合并；0 表示不合并 */
   burstSeconds: number
   /** 单条消息正文字数达到多少算刷屏；0 表示不检测长文 */

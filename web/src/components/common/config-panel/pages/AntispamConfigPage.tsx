@@ -25,6 +25,7 @@ const AntispamConfigPage = ({ renderers }: ConfigPageProps) => {
         <>
           {renderSelectField(['antispam', 'mode'], '统计方式', '单条最不容易误伤；时间窗能抓散着发的刷屏。', modeOptions)}
           {renderTextField(['antispam', 'threshold'], '单条张数阈值', '一条消息里达到几张就提醒；4 表示发了 4 张及以上。', { type: 'number', fallback: 4, min: 1, max: 50 })}
+          {renderTextField(['antispam', 'smallImageMaxSide'], '小图尺寸上限（px）', '宽或高任一不超过这个值就算小图，不计入刷屏张数，比如 480×270 的动图；填 0 关闭。', { type: 'number', fallback: 300, min: 0, max: 2000 })}
           {renderTextField(['antispam', 'burstSeconds'], '连发合并间隔（秒）', '多选发图有时会被 QQ 拆成几条单图消息，间隔小于这个值就合并成一次连发再比阈值；填 0 关闭。', { type: 'number', fallback: 3, min: 0, max: 60 })}
           {renderTextField(['antispam', 'textThreshold'], '单条长文阈值（字）', '一条消息正文达到多少字算刷屏；填 0 表示不检测长文。', { type: 'number', fallback: 1000, min: 0, max: 5000 })}
           {renderTextField(['antispam', 'windowSeconds'], '累计窗口（秒）', '时间窗方式的回看范围，600 表示 10 分钟。', { type: 'number', fallback: 600, min: 10, max: 86400 })}

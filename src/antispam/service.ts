@@ -70,8 +70,23 @@ export class AntispamTracker {
     return this.buckets.size
   }
 
+  /** 只读预判一条消息是否会命中规则，不修改任何桶、冷却或回收状态 */
+  preview(key: string, metric: AntispamMetric, now: number, rule: AntispamRule): AntispamVerdict {
+    return this.evaluate(key, metric, now, rule, false)
+  }
+
   /** 记录一条消息（图片数 + 正文字数），返回本轮判定结果 */
   record(key: string, metric: AntispamMetric, now: number, rule: AntispamRule): AntispamVerdict {
+    return this.evaluate(key, metric, now, rule, true)
+  }
+
+  /** 检查某个 key 当前是否处于提醒冷却期 */
+  isCooling(key: string, now: number): boolean {
+    const bucket = this.buckets.get(key)
+    return Boolean(bucket && bucket.cooldownUntil > now)
+  }
+
+  private evaluate(key: string, metric: AntispamMetric, now: number, rule: AntispamRule, mutate: boolean): AntispamVerdict {
     const images = Math.max(0, Math.trunc(metric.images))
     const textCount = Math.max(0, Math.trunc(metric.textLength))
     const windowMs = Math.max(1, rule.windowSeconds) * 1000
@@ -94,30 +109,35 @@ export class AntispamTracker {
     }
 
     let bucket = existing
-    if (!bucket) {
+    if (!bucket && mutate) {
       bucket = { hits: [], lastRemindAt: Number.NEGATIVE_INFINITY, cooldownUntil: Number.NEGATIVE_INFINITY }
       this.buckets.set(key, bucket)
     }
-    const current = bucket
-
-    for (let index = 0; index < images; index += 1) current.hits.push(now)
 
     const burstMs = Math.max(0, rule.burstSeconds) * 1000
     // 保留时长取窗口和连发间隔的较大值，避免连发窗口比统计窗口长时看不到旧图
     const retentionMs = Math.max(windowMs, burstMs)
     const cutoff = now - retentionMs
-    let drop = 0
-    while (drop < current.hits.length && current.hits[drop] < cutoff) drop += 1
-    if (drop > 0) current.hits.splice(0, drop)
 
-    // 两个维度都从尾部往前数，hits 天然按时间升序
+    let hits: readonly number[]
+    if (mutate && bucket) {
+      for (let index = 0; index < images; index += 1) bucket.hits.push(now)
+      let drop = 0
+      while (drop < bucket.hits.length && bucket.hits[drop] < cutoff) drop += 1
+      if (drop > 0) bucket.hits.splice(0, drop)
+      hits = bucket.hits
+    } else {
+      hits = existing ? existing.hits : []
+    }
+
+    // 两个维度都从尾部往前数，hits 天然按时间升序；preview 模式不写入 hits，直接补上当前 images
     const countSince = (from: number) => {
       let total = 0
-      for (let index = current.hits.length - 1; index >= 0; index -= 1) {
-        if (current.hits[index] < from) break
+      for (let index = hits.length - 1; index >= 0; index -= 1) {
+        if (hits[index] < from) break
         total += 1
       }
-      return total
+      return mutate ? total : total + images
     }
 
     const windowCount = countSince(now - windowMs)
@@ -131,14 +151,15 @@ export class AntispamTracker {
     const hitRule: AntispamVerdict['rule'] = hitSingle
       ? 'single'
       : hitBurst ? 'burst' : hitText ? 'text' : hitWindow ? 'window' : null
-    const cooling = Boolean(hitRule) && now - bucket.lastRemindAt < cooldownMs
+    const lastRemindAt = bucket?.lastRemindAt ?? Number.NEGATIVE_INFINITY
+    const cooling = Boolean(hitRule) && now - lastRemindAt < cooldownMs
     const fire = Boolean(hitRule) && !cooling
 
-    if (fire) {
+    if (mutate && fire && bucket) {
       bucket.lastRemindAt = now
       bucket.cooldownUntil = now + cooldownMs
     }
-    if (this.buckets.size > staleBucketLimit && now >= this.nextAutoPruneAt) {
+    if (mutate && this.buckets.size > staleBucketLimit && now >= this.nextAutoPruneAt) {
       this.prune(now, Math.max(retentionMs, cooldownMs) * 2)
       this.nextAutoPruneAt = this.buckets.size > staleBucketLimit ? now + autoPruneThrottleMs : 0
     }
@@ -212,24 +233,45 @@ export const countTextLength = (elements: Array<{ type?: string, text?: string }
   return total
 }
 
-type SignatureElement = {
+export type ImageDimensions = {
+  width: number
+  height: number
+}
+
+/** 短边口径：宽或高任一 <= maxSide 视为小图；maxSide <= 0 或取不到有效尺寸时按正常图算 */
+export const isSmallImage = (dims: ImageDimensions | null | undefined, maxSide: number): boolean => {
+  if (!dims || maxSide <= 0) return false
+  if (!Number.isFinite(dims.width) || !Number.isFinite(dims.height)) return false
+  if (dims.width <= 0 || dims.height <= 0) return false
+  return dims.width <= maxSide || dims.height <= maxSide
+}
+
+export type SignatureElement = {
   type?: string
   text?: string
   targetId?: string
   md5?: string
   fid?: string
   file?: string
+  url?: string
   id?: string | number
 }
 
+const stripVolatileQuery = (raw: string) => {
+  const fileid = /[?&]fileid=([^&]+)/.exec(raw)?.[1]
+  if (fileid) return fileid
+  return raw.replace(/[?&](?:rkey|term|is_origin)=[^&]*/g, '')
+}
+
 /** 图片在不同协议端拿到的 url 里 rkey 不同，但 fileid/md5 是一致的，用它当身份 */
-const imageIdentity = (element: SignatureElement) => {
+export const imageIdentity = (element: SignatureElement) => {
   const direct = element.md5 || element.fid
   if (direct) return direct
   const file = element.file ?? ''
-  const fileid = /[?&]fileid=([^&]+)/.exec(file)?.[1]
-  if (fileid) return fileid
-  return file.replace(/[?&](?:rkey|term|is_origin)=[^&]*/g, '')
+  if (file) return stripVolatileQuery(file)
+  const url = element.url ?? ''
+  if (url) return stripVolatileQuery(url)
+  return ''
 }
 
 /**

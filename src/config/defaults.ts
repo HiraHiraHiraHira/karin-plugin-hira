@@ -526,6 +526,7 @@ export const defaultConfig: HiraConfig = {
     selfIds: '',
     mode: 'single',
     threshold: 4,
+    smallImageMaxSide: 300,
     burstSeconds: 3,
     textThreshold: 1000,
     windowSeconds: 600,

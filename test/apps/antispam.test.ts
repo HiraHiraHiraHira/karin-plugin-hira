@@ -7,7 +7,8 @@ import { defaultConfig } from '@/config/defaults'
 const mocks = vi.hoisted(() => ({
   allBotIds: ['bot-1', 'bot-2'],
   groupModuleEnabled: true,
-  appEnabled: true
+  appEnabled: true,
+  fetchResponse: vi.fn()
 }))
 
 vi.mock('node-karin', async importOriginal => {
@@ -15,6 +16,14 @@ vi.mock('node-karin', async importOriginal => {
   return {
     ...actual,
     getAllBotID: () => mocks.allBotIds
+  }
+})
+
+vi.mock('@/services/http', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/services/http')>()
+  return {
+    ...actual,
+    fetchResponse: mocks.fetchResponse
   }
 })
 
@@ -57,6 +66,7 @@ describe('antispam group handler', () => {
     defaultConfig.antispam.selfIds = ''
     defaultConfig.antispam.mode = 'single'
     defaultConfig.antispam.threshold = 3
+    defaultConfig.antispam.smallImageMaxSide = 300
     defaultConfig.antispam.burstSeconds = 5
     defaultConfig.antispam.textThreshold = 1000
     defaultConfig.antispam.windowSeconds = 600
@@ -148,5 +158,176 @@ describe('antispam group handler', () => {
     await handleAntispam(longEvent)
 
     expect(longEvent.reply).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores small images with element dimensions and counts large images accurately', async () => {
+    defaultConfig.antispam.threshold = 4
+    defaultConfig.antispam.smallImageMaxSide = 300
+
+    const smallFour = Array.from({ length: 4 }, (_, i) => ({
+      type: 'image',
+      md5: `small-${i}`,
+      width: 480,
+      height: 270
+    }))
+    const smallEvent = createGroupEvent({ messageId: 'm-small', elements: smallFour })
+    await handleAntispam(smallEvent)
+    expect(smallEvent.reply).not.toHaveBeenCalled()
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+
+    const mixedFour = [
+      { type: 'image', md5: 'big-1', width: 1280, height: 720 },
+      { type: 'image', md5: 'big-2', width: 1280, height: 720 },
+      { type: 'image', md5: 'big-3', width: 1280, height: 720 },
+      { type: 'image', md5: 'small-x', width: 480, height: 270 }
+    ]
+    const mixedUnder = createGroupEvent({ messageId: 'm-mixed-4', elements: mixedFour })
+    await handleAntispam(mixedUnder)
+    expect(mixedUnder.reply).not.toHaveBeenCalled()
+
+    defaultConfig.antispam.threshold = 3
+    const mixedHit = createGroupEvent({ messageId: 'm-mixed-3', elements: mixedFour })
+    await handleAntispam(mixedHit)
+    expect(mixedHit.reply).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+
+    resetAntispamRuntime()
+    defaultConfig.antispam.threshold = 4
+    const largeFour = Array.from({ length: 4 }, (_, i) => ({
+      type: 'image',
+      md5: `large-${i}`,
+      width: 1280,
+      height: 720
+    }))
+    const largeEvent = createGroupEvent({ messageId: 'm-large', elements: largeFour })
+    await handleAntispam(largeEvent)
+    expect(largeEvent.reply).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+  })
+
+  it('disables small-image filtering when smallImageMaxSide is 0', async () => {
+    defaultConfig.antispam.threshold = 4
+    defaultConfig.antispam.smallImageMaxSide = 0
+
+    const smallFour = Array.from({ length: 4 }, (_, i) => ({
+      type: 'image',
+      md5: `small-off-${i}`,
+      width: 480,
+      height: 270
+    }))
+    const event = createGroupEvent({ messageId: 'm-off', elements: smallFour })
+    await handleAntispam(event)
+
+    expect(event.reply).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+  })
+
+  it('throttles Range fetches to candidate hits only, caches results, and falls back to normal image on failure', async () => {
+    defaultConfig.antispam.threshold = 4
+    defaultConfig.antispam.burstSeconds = 0
+    defaultConfig.antispam.smallImageMaxSide = 300
+
+    const gif480x270 = Buffer.alloc(16)
+    gif480x270.write('GIF89a', 0, 'ascii')
+    gif480x270.writeUInt16LE(480, 6)
+    gif480x270.writeUInt16LE(270, 8)
+    mocks.fetchResponse.mockImplementation(async () => new Response(gif480x270, { status: 206 }))
+
+    // 2 张图未达到阈值 4：完全不发请求
+    const belowThreshold = createGroupEvent({
+      messageId: 'm-two',
+      elements: [
+        { type: 'image', file: 'https://img.example/a?fileid=A1&rkey=1' },
+        { type: 'image', file: 'https://img.example/b?fileid=A2&rkey=1' }
+      ]
+    })
+    await handleAntispam(belowThreshold)
+    expect(belowThreshold.reply).not.toHaveBeenCalled()
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+
+    // 4 张 480x270 候选命中：发起 Range 解析后不提醒
+    const fourSmallUrls = Array.from({ length: 4 }, (_, i) => ({
+      type: 'image',
+      file: `https://img.example/g${i}?fileid=S${i}&rkey=1`
+    }))
+    const firstCandidate = createGroupEvent({ messageId: 'm-cand-1', elements: fourSmallUrls })
+    await handleAntispam(firstCandidate)
+    expect(firstCandidate.reply).not.toHaveBeenCalled()
+    expect(mocks.fetchResponse).toHaveBeenCalledTimes(4)
+
+    // 同一批图片第二次发送（换了 rkey）：全部命中缓存，不再请求
+    const secondCandidate = createGroupEvent({
+      messageId: 'm-cand-2',
+      sender: { userId: 'u2', name: '测试成员2', role: 'member' },
+      elements: Array.from({ length: 4 }, (_, i) => ({
+        type: 'image',
+        file: `https://img.example/g${i}?fileid=S${i}&rkey=2`
+      }))
+    })
+    await handleAntispam(secondCandidate)
+    expect(secondCandidate.reply).not.toHaveBeenCalled()
+    expect(mocks.fetchResponse).toHaveBeenCalledTimes(4)
+
+    // 请求超时/失败按正常图计，触发提醒
+    mocks.fetchResponse.mockRejectedValue(new Error('network timeout'))
+    const failingCandidate = createGroupEvent({
+      messageId: 'm-fail',
+      sender: { userId: 'u3', name: '测试成员3', role: 'member' },
+      elements: Array.from({ length: 4 }, (_, i) => ({
+        type: 'image',
+        file: `https://img.example/fail${i}?fileid=F${i}&rkey=1`
+      }))
+    })
+    await handleAntispam(failingCandidate)
+    expect(failingCandidate.reply).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears non-cooling bucket after small-image false positive without clearing active cooldown', async () => {
+    defaultConfig.antispam.threshold = 4
+    defaultConfig.antispam.burstSeconds = 5
+    defaultConfig.antispam.smallImageMaxSide = 300
+
+    // 先发 3 张未触发候选的图，再发 1 张小图凑到 4 张 -> 过滤后不命中并清空该桶
+    const preThree = createGroupEvent({
+      messageId: 'm-pre-3',
+      elements: Array.from({ length: 3 }, (_, i) => ({ type: 'image', md5: `pre-${i}`, width: 480, height: 270 }))
+    })
+    const fourthSmall = createGroupEvent({
+      messageId: 'm-fourth-small',
+      elements: [{ type: 'image', md5: 'fourth-small', width: 480, height: 270 }]
+    })
+    const followUpBig = createGroupEvent({
+      messageId: 'm-followup-big',
+      elements: [{ type: 'image', md5: 'followup-big', width: 1280, height: 720 }]
+    })
+    await handleAntispam(preThree)
+    await handleAntispam(fourthSmall)
+    await handleAntispam(followUpBig)
+    expect(fourthSmall.reply).not.toHaveBeenCalled()
+    expect(followUpBig.reply).not.toHaveBeenCalled()
+
+    // 冷却期内收到全小图候选不会清掉冷却状态
+    const triggerBig = createGroupEvent({
+      messageId: 'm-cd-1',
+      sender: { userId: 'u-cd', name: '冷却用户', role: 'member' },
+      elements: Array.from({ length: 4 }, (_, i) => ({ type: 'image', md5: `cd-big-${i}`, width: 1280, height: 720 }))
+    })
+    const coolingSmall = createGroupEvent({
+      messageId: 'm-cd-2',
+      sender: { userId: 'u-cd', name: '冷却用户', role: 'member' },
+      elements: Array.from({ length: 4 }, (_, i) => ({ type: 'image', md5: `cd-small-${i}`, width: 480, height: 270 }))
+    })
+    const coolingBigAgain = createGroupEvent({
+      messageId: 'm-cd-3',
+      sender: { userId: 'u-cd', name: '冷却用户', role: 'member' },
+      elements: Array.from({ length: 4 }, (_, i) => ({ type: 'image', md5: `cd-big2-${i}`, width: 1280, height: 720 }))
+    })
+    await handleAntispam(triggerBig)
+    await handleAntispam(coolingSmall)
+    await handleAntispam(coolingBigAgain)
+
+    expect(triggerBig.reply).toHaveBeenCalledTimes(1)
+    expect(coolingSmall.reply).not.toHaveBeenCalled()
+    expect(coolingBigAgain.reply).not.toHaveBeenCalled()
   })
 })
