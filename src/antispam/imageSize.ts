@@ -164,7 +164,7 @@ export const parseImageDimensions = (buf: Buffer | Uint8Array): ImageDimensions 
   )
 }
 
-const extractElementDimensions = (element: ImageSizeElement): ImageDimensions | null => {
+export const extractElementDimensions = (element: ImageSizeElement): ImageDimensions | null => {
   if (typeof element.width !== 'number' || typeof element.height !== 'number') return null
   if (!Number.isFinite(element.width) || !Number.isFinite(element.height)) return null
   return validDimensions(Math.trunc(element.width), Math.trunc(element.height))

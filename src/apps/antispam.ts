@@ -4,8 +4,8 @@ import path from 'node:path'
 import { getAllBotID, hooks, logger, segment, type GroupMessage } from 'node-karin'
 import { karinPathBase } from 'node-karin/root'
 
-import { resetImageSizeCache, resolveImageDimensions, type ImageSizeElement } from '@/antispam/imageSize'
-import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, hasRawForward, isSelfAllowed, isSmallImage, messageSignature, type AntispamRule, type AntispamVerdict } from '@/antispam/service'
+import { extractElementDimensions, resetImageSizeCache, resolveImageDimensions, type ImageSizeElement } from '@/antispam/imageSize'
+import { AntispamTracker, countTextLength, hasForwardElements, hasRawForward, isSelfAllowed, isSmallImage, messageSignature, type AntispamRule, type AntispamVerdict } from '@/antispam/service'
 import { Config } from '@/config'
 import { Root } from '@/root'
 import { groupIdOf, isAdminOrMaster, isGroupMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
@@ -119,18 +119,44 @@ export const handleAntispam = async (e: GroupMessage) => {
   if (antispam.ignoreBots && getAllBotID().includes(senderId)) return
   if (antispam.ignoreAdmins && isAdminOrMaster(e)) return
 
-  // 合并转发不算刷屏：NapCat 是 forward 段；Milky 会摊平成多个 image/text 段，
-  // 摊平后的 elements 里已经没有 forward，得回 rawEvent 里认
+  // 合并转发不算刷屏：Milky 会摊平成多个 image/text 段，OneBot 也没保留标准 forward 元素，
+  // 统一以 rawEvent 里的原始 forward/node 段为主判定，elements 作为兼容补充
   if (hasForwardElements(e.elements) || hasRawForward(e.rawEvent)) return
 
-  const rawImages = countImageElements(e.elements)
+  const imageElements: ImageSizeElement[] = []
+  for (const element of e.elements ?? []) {
+    if (element?.type === 'image') imageElements.push(element as ImageSizeElement)
+  }
+  const rawImages = imageElements.length
   const textLength = countTextLength(e.elements)
   // QQ 会把超长文本转成 longMsg 元素（只有 id 没有正文），这种一律按长文处理
   const longMessage = e.elements?.some(element => element.type === 'longMsg') ?? false
   const effectiveTextLength = longMessage && antispam.textThreshold > 0
     ? Math.max(textLength, antispam.textThreshold)
     : textLength
-  if (rawImages === 0 && effectiveTextLength === 0) return
+
+  // 自带 width/height 的小图（如 Milky 协议端表情包）零 I/O 直接前置剔除，
+  // 避免先发 3 张小表情再补发 1 张大图在连发窗口内被合并误报；无尺寸图片仍留到候选命中时按需 Range 解析
+  let smallImages = 0
+  let knownNormalImages = 0
+  const unknownSizeImages: ImageSizeElement[] = []
+  if (antispam.smallImageMaxSide > 0) {
+    for (const element of imageElements) {
+      const dims = extractElementDimensions(element)
+      if (!dims) {
+        unknownSizeImages.push(element)
+      } else if (isSmallImage(dims, antispam.smallImageMaxSide)) {
+        smallImages += 1
+      } else {
+        knownNormalImages += 1
+      }
+    }
+  } else {
+    knownNormalImages = rawImages
+  }
+
+  const candidateImages = knownNormalImages + unknownSizeImages.length
+  if (candidateImages === 0 && effectiveTextLength === 0) return
 
   const now = Date.now()
   const signature = messageSignature(e.elements)
@@ -147,25 +173,20 @@ export const handleAntispam = async (e: GroupMessage) => {
     cooldownSeconds: antispam.cooldownSeconds
   }
 
-  let images = rawImages
-  let smallImages = 0
-  const preview = tracker.preview(key, { images: rawImages, textLength: effectiveTextLength }, now, rule)
-  // 仅在候选即将命中图片规则时才解析小图尺寸，避免对日常消息发额外请求
-  if (preview.hit && preview.rule !== 'text' && antispam.smallImageMaxSide > 0 && rawImages > 0) {
-    const imageElements: ImageSizeElement[] = []
-    for (const element of e.elements ?? []) {
-      if (element?.type === 'image') imageElements.push(element as ImageSizeElement)
-    }
-    const dimensions = await Promise.all(imageElements.map(element => resolveImageDimensions(element)))
-    let normalImages = 0
+  let images = candidateImages
+  const preview = tracker.preview(key, { images: candidateImages, textLength: effectiveTextLength }, now, rule)
+  // 仅在候选即将命中图片规则且存在无内联尺寸的图片时才发起 Range 请求，避免对日常消息发额外请求
+  if (preview.hit && preview.rule !== 'text' && antispam.smallImageMaxSide > 0 && unknownSizeImages.length > 0) {
+    const dimensions = await Promise.all(unknownSizeImages.map(element => resolveImageDimensions(element)))
+    let resolvedNormalImages = 0
     for (const dims of dimensions) {
       if (isSmallImage(dims, antispam.smallImageMaxSide)) {
         smallImages += 1
       } else {
-        normalImages += 1
+        resolvedNormalImages += 1
       }
     }
-    images = normalImages
+    images = knownNormalImages + resolvedNormalImages
   }
 
   const verdict = tracker.record(key, { images, textLength: effectiveTextLength }, now, rule)

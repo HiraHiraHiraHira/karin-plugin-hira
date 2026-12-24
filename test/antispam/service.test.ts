@@ -323,16 +323,21 @@ describe('合并转发跳过', () => {
   it('摊平后的普通 image 元素查不出转发，要回 rawEvent 里认', () => {
     const milkyRaw = { event_type: 'message_receive', data: { segments: [{ type: 'forward', data: { forward_id: 'x' } }] } }
     expect(hasRawForward(milkyRaw)).toBe(true)
+    expect(hasRawForward({ segments: [{ type: 'forward', data: { forward_id: 'x' } }] })).toBe(true)
     const onebotRaw = { message: [{ type: 'image' }, { type: 'forward', data: { id: 'x' } }] }
     expect(hasRawForward(onebotRaw)).toBe(true)
+    expect(hasRawForward({ data: { message: [{ type: 'node' }] } })).toBe(true)
     const onebotCQ = { message: '[CQ:forward,id=abc]' }
     expect(hasRawForward(onebotCQ)).toBe(true)
+    expect(hasRawForward({ message: '[CQ:node,id=abc]' })).toBe(true)
     // 普通多图消息的原始事件里没有转发，不能误跳过
     expect(hasRawForward({ data: { segments: [{ type: 'image' }, { type: 'image' }] } })).toBe(false)
     expect(hasRawForward({ message: [{ type: 'image' }] })).toBe(false)
     expect(hasRawForward({ message: '普通文本' })).toBe(false)
     // CQ 串只认 OneBot 顶层 message：其它字段里的未转义文本不能当判据
     expect(hasRawForward({ data: { message: '[CQ:forward,id=abc]' } })).toBe(false)
+    expect(hasRawForward({ segments: '[CQ:forward,id=abc]' })).toBe(false)
+    expect(hasRawForward({ data: { segments: '[CQ:node,id=abc]' } })).toBe(false)
     expect(hasRawForward(undefined)).toBe(false)
     expect(hasRawForward(null)).toBe(false)
     expect(hasRawForward('string')).toBe(false)

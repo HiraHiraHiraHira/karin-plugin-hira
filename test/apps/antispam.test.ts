@@ -368,4 +368,48 @@ describe('antispam group handler', () => {
     expect(coolingSmall.reply).not.toHaveBeenCalled()
     expect(coolingBigAgain.reply).not.toHaveBeenCalled()
   })
+
+  it('pre-filters inline small images before burst accumulation and only Range-fetches unknown-size images', async () => {
+    defaultConfig.antispam.threshold = 4
+    defaultConfig.antispam.burstSeconds = 5
+    defaultConfig.antispam.smallImageMaxSide = 300
+
+    // 场景 1：先发 3 张自带宽高的小图，紧接着 3 秒内补发 1 张大图 -> 不会误合并成 4 张触发连发
+    const threeInlineSmall = createGroupEvent({
+      messageId: 'm-inline-small-3',
+      elements: Array.from({ length: 3 }, (_, i) => ({ type: 'image', md5: `is-${i}`, width: 480, height: 270 }))
+    })
+    const oneBig = createGroupEvent({
+      messageId: 'm-inline-big-1',
+      elements: [{ type: 'image', md5: 'ib-1', width: 1280, height: 720 }]
+    })
+    await handleAntispam(threeInlineSmall)
+    await handleAntispam(oneBig)
+    expect(threeInlineSmall.reply).not.toHaveBeenCalled()
+    expect(oneBig.reply).not.toHaveBeenCalled()
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+
+    // 场景 2：混合消息（2 张内联小图 + 2 张内联大图 + 2 张无尺寸小图）-> 只对 2 张无尺寸图发起 Range 解析
+    const gif480x270 = Buffer.alloc(16)
+    gif480x270.write('GIF89a', 0, 'ascii')
+    gif480x270.writeUInt16LE(480, 6)
+    gif480x270.writeUInt16LE(270, 8)
+    mocks.fetchResponse.mockImplementation(async () => new Response(gif480x270, { status: 206 }))
+
+    const mixedEvent = createGroupEvent({
+      messageId: 'm-mixed-inline-unknown',
+      sender: { userId: 'u-mixed', name: '混合测试', role: 'member' },
+      elements: [
+        { type: 'image', md5: 'mix-s1', width: 480, height: 270 },
+        { type: 'image', md5: 'mix-s2', width: 480, height: 270 },
+        { type: 'image', md5: 'mix-b1', width: 1280, height: 720 },
+        { type: 'image', md5: 'mix-b2', width: 1280, height: 720 },
+        { type: 'image', file: 'https://img.example/u1?fileid=MIX_U1&rkey=1' },
+        { type: 'image', file: 'https://img.example/u2?fileid=MIX_U2&rkey=1' }
+      ]
+    })
+    await handleAntispam(mixedEvent)
+    expect(mixedEvent.reply).not.toHaveBeenCalled()
+    expect(mocks.fetchResponse).toHaveBeenCalledTimes(2)
+  })
 })

@@ -217,14 +217,14 @@ export const isSelfAllowed = (selfId: string | undefined, raw: string | undefine
   return Boolean(selfId) && allow.includes(String(selfId))
 }
 
-/** 合并转发 / 节点消息：NapCat 是单个 forward 段，Milky 适配器会摊平成 N 个 image 段，一律不算刷屏 */
+/** 合并转发 / 节点消息：部分适配器或自定义事件会直接保留 forward/multiMessage/node 元素，一律不算刷屏 */
 export const hasForwardElements = (elements: Array<{ type?: string }> | undefined) =>
   Boolean(elements?.some(element => element?.type === 'forward' || element?.type === 'multiMessage' || element?.type === 'node'))
 
 /**
- * 回原始事件里找合并转发：Milky 适配器把 forward 摊平成 N 个 image/text 段，
- * 摊平后的 elements 里已经没有 forward 段，只能看 rawEvent。
- * Milky 在 rawEvent.data.segments，OneBot/NapCat 在 rawEvent.message（数组或 CQ 字符串）。
+ * 回原始事件里找合并转发（跨适配器主判定）：
+ * - Milky 会把 forward 摊平成多个 image/text 段，原始段在 `rawEvent.data.segments`（或 `rawEvent.segments`）
+ * - node-karin 内置 OneBot 没实现 forward 转换，原始段在 `rawEvent.message`（数组或 OneBot11 转义后的 CQ 串）
  */
 export const hasRawForward = (rawEvent: unknown): boolean => {
   if (!rawEvent || typeof rawEvent !== 'object') return false
