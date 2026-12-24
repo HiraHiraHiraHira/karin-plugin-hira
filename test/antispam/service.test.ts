@@ -331,6 +331,8 @@ describe('合并转发跳过', () => {
     expect(hasRawForward({ data: { segments: [{ type: 'image' }, { type: 'image' }] } })).toBe(false)
     expect(hasRawForward({ message: [{ type: 'image' }] })).toBe(false)
     expect(hasRawForward({ message: '普通文本' })).toBe(false)
+    // CQ 串只认 OneBot 顶层 message：其它字段里的未转义文本不能当判据
+    expect(hasRawForward({ data: { message: '[CQ:forward,id=abc]' } })).toBe(false)
     expect(hasRawForward(undefined)).toBe(false)
     expect(hasRawForward(null)).toBe(false)
     expect(hasRawForward('string')).toBe(false)

@@ -234,11 +234,12 @@ export const hasRawForward = (rawEvent: unknown): boolean => {
     data?: { segments?: unknown, message?: unknown }
   }
   const candidates = [raw.segments, raw.message, raw.data?.segments, raw.data?.message]
-  return candidates.some(candidate => {
-    if (Array.isArray(candidate)) return hasForwardElements(candidate as Array<{ type?: string }>)
-    if (typeof candidate === 'string') return /\[CQ:(?:forward|node)[,\]]/.test(candidate)
-    return false
-  })
+  if (candidates.some(candidate => Array.isArray(candidate) && hasForwardElements(candidate as Array<{ type?: string }>))) {
+    return true
+  }
+  // CQ 串形态只认 OneBot 顶层 message：别的适配器若把未转义的纯文本塞进 data.message，
+  // 用户手打一句 [CQ:forward,...] 就能绕过判定；OneBot 字符串模式下 [ 会被转义成 &#91;，不会误命中
+  return typeof raw.message === 'string' && /\[CQ:(?:forward|node)[,\]]/.test(raw.message)
 }
 
 /** 统计一条消息的正文长度：只算 text 段，@、表情、卡片都不算；按码点算，避免 emoji 被算成两个字 */

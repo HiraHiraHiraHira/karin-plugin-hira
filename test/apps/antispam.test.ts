@@ -105,6 +105,44 @@ describe('antispam group handler', () => {
     expect(fromBot2.reply).not.toHaveBeenCalled()
   })
 
+  it('skips Milky-flattened merged forwards instead of treating them as image spam', async () => {
+    // Milky 适配器把合并转发摊平成 N 个 image 元素，forward 痕迹只在 rawEvent.data.segments 里
+    const flattened = Array.from({ length: 6 }, (_, i) => ({
+      type: 'image',
+      file: `https://example.invalid/flat-${i}.png`
+    }))
+    const event = createGroupEvent({
+      messageId: 'flat-1',
+      elements: flattened,
+      rawEvent: {
+        event_type: 'message_receive',
+        data: { segments: [{ type: 'forward', data: { forward_id: 'fw-1' } }] }
+      }
+    })
+
+    await handleAntispam(event)
+
+    expect(event.reply).not.toHaveBeenCalled()
+    // 小图判定会去拉图片头，跳过转发时不该为它发任何 HTTP 请求
+    expect(mocks.fetchResponse).not.toHaveBeenCalled()
+  })
+
+  it('still warns on a real multi-image message without any forward segment', async () => {
+    const images = Array.from({ length: 4 }, (_, i) => ({
+      type: 'image',
+      file: `https://example.invalid/plain-${i}.png`
+    }))
+    const event = createGroupEvent({
+      messageId: 'plain-1',
+      elements: images,
+      rawEvent: { event_type: 'message_receive', data: { segments: images.map(() => ({ type: 'image' })) } }
+    })
+
+    await handleAntispam(event)
+
+    expect(event.reply).toHaveBeenCalledTimes(1)
+  })
+
   it('counts repeated identical stickers accurately across multiple Bots without double-counting', async () => {
     const imgElement = { type: 'image', md5: 'MULTI_BOT_REPEAT_MD5' }
     // 阈值 = 3，双 Bot 依次收到用户连发的第 1、2、3 张相同表情包
