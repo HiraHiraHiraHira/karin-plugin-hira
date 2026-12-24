@@ -5,7 +5,7 @@ import { getAllBotID, hooks, logger, segment, type GroupMessage } from 'node-kar
 import { karinPathBase } from 'node-karin/root'
 
 import { resetImageSizeCache, resolveImageDimensions, type ImageSizeElement } from '@/antispam/imageSize'
-import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, isSelfAllowed, isSmallImage, messageSignature, type AntispamRule, type AntispamVerdict } from '@/antispam/service'
+import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, hasRawForward, isSelfAllowed, isSmallImage, messageSignature, type AntispamRule, type AntispamVerdict } from '@/antispam/service'
 import { Config } from '@/config'
 import { Root } from '@/root'
 import { groupIdOf, isAdminOrMaster, isGroupMessage, isGroupModuleEnabled, isHiraAppEnabled } from '@/shared/appRuntime'
@@ -119,8 +119,9 @@ export const handleAntispam = async (e: GroupMessage) => {
   if (antispam.ignoreBots && getAllBotID().includes(senderId)) return
   if (antispam.ignoreAdmins && isAdminOrMaster(e)) return
 
-  // 合并转发（含 Milky 适配器摊平成的多 image 段）不算刷屏
-  if (hasForwardElements(e.elements)) return
+  // 合并转发不算刷屏：NapCat 是 forward 段；Milky 会摊平成多个 image/text 段，
+  // 摊平后的 elements 里已经没有 forward，得回 rawEvent 里认
+  if (hasForwardElements(e.elements) || hasRawForward(e.rawEvent)) return
 
   const rawImages = countImageElements(e.elements)
   const textLength = countTextLength(e.elements)

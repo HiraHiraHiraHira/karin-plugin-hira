@@ -221,6 +221,26 @@ export const isSelfAllowed = (selfId: string | undefined, raw: string | undefine
 export const hasForwardElements = (elements: Array<{ type?: string }> | undefined) =>
   Boolean(elements?.some(element => element?.type === 'forward' || element?.type === 'multiMessage' || element?.type === 'node'))
 
+/**
+ * 回原始事件里找合并转发：Milky 适配器把 forward 摊平成 N 个 image/text 段，
+ * 摊平后的 elements 里已经没有 forward 段，只能看 rawEvent。
+ * Milky 在 rawEvent.data.segments，OneBot/NapCat 在 rawEvent.message（数组或 CQ 字符串）。
+ */
+export const hasRawForward = (rawEvent: unknown): boolean => {
+  if (!rawEvent || typeof rawEvent !== 'object') return false
+  const raw = rawEvent as {
+    segments?: unknown
+    message?: unknown
+    data?: { segments?: unknown, message?: unknown }
+  }
+  const candidates = [raw.segments, raw.message, raw.data?.segments, raw.data?.message]
+  return candidates.some(candidate => {
+    if (Array.isArray(candidate)) return hasForwardElements(candidate as Array<{ type?: string }>)
+    if (typeof candidate === 'string') return /\[CQ:(?:forward|node)[,\]]/.test(candidate)
+    return false
+  })
+}
+
 /** 统计一条消息的正文长度：只算 text 段，@、表情、卡片都不算；按码点算，避免 emoji 被算成两个字 */
 export const countTextLength = (elements: Array<{ type?: string, text?: string }> | undefined) => {
   if (!elements || elements.length === 0) return 0

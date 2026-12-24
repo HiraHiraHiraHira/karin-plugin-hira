@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, imageIdentity, isSelfAllowed, isSmallImage, messageSignature, parseSelfIds, type AntispamRule } from '@/antispam/service'
+import { AntispamTracker, countImageElements, countTextLength, hasForwardElements, hasRawForward, imageIdentity, isSelfAllowed, isSmallImage, messageSignature, parseSelfIds, type AntispamRule } from '@/antispam/service'
 
 const baseRule: AntispamRule = {
   mode: 'single',
@@ -318,5 +318,21 @@ describe('合并转发跳过', () => {
     expect(hasForwardElements([{ type: 'node' }])).toBe(true)
     expect(hasForwardElements([{ type: 'text' }])).toBe(false)
     expect(hasForwardElements(undefined)).toBe(false)
+  })
+
+  it('摊平后的普通 image 元素查不出转发，要回 rawEvent 里认', () => {
+    const milkyRaw = { event_type: 'message_receive', data: { segments: [{ type: 'forward', data: { forward_id: 'x' } }] } }
+    expect(hasRawForward(milkyRaw)).toBe(true)
+    const onebotRaw = { message: [{ type: 'image' }, { type: 'forward', data: { id: 'x' } }] }
+    expect(hasRawForward(onebotRaw)).toBe(true)
+    const onebotCQ = { message: '[CQ:forward,id=abc]' }
+    expect(hasRawForward(onebotCQ)).toBe(true)
+    // 普通多图消息的原始事件里没有转发，不能误跳过
+    expect(hasRawForward({ data: { segments: [{ type: 'image' }, { type: 'image' }] } })).toBe(false)
+    expect(hasRawForward({ message: [{ type: 'image' }] })).toBe(false)
+    expect(hasRawForward({ message: '普通文本' })).toBe(false)
+    expect(hasRawForward(undefined)).toBe(false)
+    expect(hasRawForward(null)).toBe(false)
+    expect(hasRawForward('string')).toBe(false)
   })
 })
